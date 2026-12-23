@@ -1,0 +1,21 @@
+# Build outputs
+build/
+out/
+.vs/
+*.pdb
+*.ilk
+*.obj
+*.exe
+*.lib
+*.dll
+
+# Generated audio/image renders
+renders/
+*.wav
+*.png
+
+# Editor & OS
+.vscode/
+.DS_Store
+Thumbs.db
+imgui.ini

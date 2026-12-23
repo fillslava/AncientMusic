@@ -1,0 +1,390 @@
+{
+  "metadata": {
+    "channel": "Unfrozen Music | Sacred Geometry (@unfrozen-music)",
+    "channel_url": "https://www.youtube.com/@unfrozen-music",
+    "website": "https://unfrozenmusic.com",
+    "compiled_date": "2026-12-23",
+    "purpose": "Public architectural, geometric, material, and acoustic reference dataset for ancient temples and monuments featured on @unfrozen-music"
+  },
+  "material_acoustics_reference": {
+    "notes": "Standard ISO 354 octave-band sound absorption coefficients (alpha) for dense natural stone surfaces",
+    "bands_hz": [125, 250, 500, 1000, 2000, 4000],
+    "materials": {
+      "chloritic_schist_soapstone_polished": { "alpha": [0.01, 0.01, 0.02, 0.02, 0.03, 0.03], "notes": "Hoysala lathe-turned mirror-polished stone" },
+      "chloritic_schist_soapstone_carved":   { "alpha": [0.02, 0.02, 0.03, 0.04, 0.05, 0.05], "notes": "Carved friezes add high-frequency scattering" },
+      "basalt_volcanic_dense":               { "alpha": [0.02, 0.02, 0.03, 0.04, 0.05, 0.05], "notes": "Kailasa monolith (Ellora), Aztec Sun Stone" },
+      "andesite_volcanic_weathered":         { "alpha": [0.02, 0.03, 0.04, 0.05, 0.06, 0.06], "notes": "Borobudur open-air volcanic blocks" },
+      "limestone_masonry":                   { "alpha": [0.02, 0.02, 0.03, 0.04, 0.05, 0.05], "notes": "El Castillo (Chichen Itza), European cathedrals" },
+      "sandstone_carved":                    { "alpha": [0.02, 0.02, 0.03, 0.04, 0.05, 0.05], "notes": "Dendera Temple of Hathor, Rosslyn Chapel" },
+      "sarsen_silcrete_stone":               { "alpha": [0.01, 0.01, 0.02, 0.02, 0.03, 0.03], "notes": "Stonehenge megaliths (dense silicified sandstone)" },
+      "glazed_ceramic_tile_brick_dome":      { "alpha": [0.01, 0.01, 0.01, 0.02, 0.02, 0.02], "notes": "Sheikh Lotfollah Mosque dome" },
+      "horasan_lime_plaster_historic":       { "alpha": [0.04, 0.05, 0.06, 0.07, 0.08, 0.08], "notes": "Suleymaniye Mosque original fibrous plaster (higher low-mid absorption than modern cement)" }
+    }
+  },
+  "temples": [
+    {
+      "id": "belur-chennakeshava",
+      "name": "Chennakeshava Temple",
+      "location": "Belur, Karnataka, India",
+      "era": "1117 CE (Hoysala Empire)",
+      "coordinates": { "lat": 13.1631, "lon": 75.8606 },
+      "unesco_id": 1670,
+      "material": "chloritic_schist_soapstone_polished",
+      "channel_videos": [
+        { "id": "b9oUbD2plA4", "title": "3 Hours of Bells from 42 Temple Pillars", "duration": "3:00:01" },
+        { "id": "GikHozr9iW4", "title": "What Does a 900-Year-Old Temple Hall Sound Like? 42 Pillars, Played", "duration": "14:07" },
+        { "id": "wiWXbNTD-w4", "title": "Part 2: I Tested Your Ideas", "duration": "6:59" }
+      ],
+      "architecture": {
+        "footprint_m": { "length": 54.2, "width": 47.5 },
+        "jagati_height_m": 0.9,
+        "main_shrine_m": { "length": 10.5, "width": 10.5 },
+        "central_dome_m": { "diameter": 3.0, "depth": 1.8 },
+        "free_standing_pillars": 42,
+        "total_hall_pillars_with_engaged": 48,
+        "pillar_shapes": ["Octagon", "64-Point Fluted Star", "Rounded Square", "Round", "Eight Lobes", "16-Point Star", "16-Sided", "Narasimha Pillar", "Central Pillar"],
+        "layout_rings": ["Ring 1: along the walls (14)", "Ring 2: the aisles (16)", "Ring 3: around the dome (8)", "Ring 4: under the dome (4)"]
+      },
+      "acoustics_and_sonification": {
+        "simulated_rt60_s": [2.0, 3.0],
+        "mean_pillar_tone_hz": 123.3,
+        "pitch_range_notes": ["C#2", "A3"],
+        "notable_tones_hz": { "narasimha_pillar": 75.9, "central_pillars": 110.0 },
+        "rhythm_system": "Natya Shastra tala: 8 matras (~1s each)",
+        "synthesis_modes_tested": ["modal_bell", "held_breath_drone_10.5s", "vocal_sympathetic_30cents", "rubbed_64_groove", "bansuri_flute_+2oct", "42_pipe_organ_2.5m_max", "profile_wavetable"]
+      },
+      "public_data_sources": [
+        { "name": "UNESCO Nomination Dossier (Sacred Ensembles of the Hoysalas, 2020, INTACH Bengaluru Chapter)", "url": "https://whc.unesco.org/en/list/1670/documents/" },
+        { "name": "R. Narasimhachar, The Kesava Temple at Belur (1919, Mysore Archaeological Series)", "type": "public_domain_monograph" },
+        { "name": "B. L. Rice, Epigraphia Carnatica Vol. 5 (1902)", "type": "public_domain_drawings" }
+      ]
+    },
+    {
+      "id": "halebidu-hoysaleswara",
+      "name": "Hoysaleswara Temple",
+      "location": "Halebidu, Karnataka, India",
+      "era": "c. 1121–1160 CE (Hoysala Empire)",
+      "coordinates": { "lat": 13.2131, "lon": 75.9945 },
+      "unesco_id": 1670,
+      "material": "chloritic_schist_soapstone_polished",
+      "channel_videos": [
+        { "id": "-ExnQ8eZ1hg", "title": "What Does a 900-Year-Old Twin Temple Sound Like? 125 Pillars, Played", "duration": "18:09" },
+        { "id": "jU6nFFj_RMU", "title": "1 Hour of Bells from 125 Temple Pillars", "duration": "1:00:01" },
+        { "id": "G6fFYp0tOMI", "title": "What if this 900-year-old pillar were a record?", "duration": "short" }
+      ],
+      "architecture": {
+        "plan_type": "Dvikuta (twin shrine: Hoysaleswara & Shantaleswara)",
+        "height_m": 11.1,
+        "pillar_height_m": 4.9,
+        "free_standing_pillars": 125,
+        "grouped_width_voices_2.5pct": 24,
+        "pillar_inventory": {
+          "srikara_grand_round": { "count": 8, "location": "under the two domes", "main_tone_hz": 355, "note": "F4" },
+          "indrakantha_fluted": { "count": 15, "location": "halls and doors (4 widths)" },
+          "bhadraka_stepped": { "count": 7, "location": "halls and doors" },
+          "turned_nandi_pavilions": { "count": 49, "location": "30 south pavilion, 19 north pavilion", "main_tone_hz": 357, "note": "F4" },
+          "bench_outer_claustra": { "count": 40, "location": "outer stone bench (29 identical)", "main_tone_hz": 478, "note": "A#4" },
+          "porch_niche_other": { "count": 6, "location": "central niche / doors" }
+        }
+      },
+      "acoustics_and_sonification": {
+        "pitch_range_notes": ["E4", "G#5"],
+        "most_common_tone_hz": 478,
+        "gamelan_register_tiers": [
+          { "tier": "lowest", "pillars": 42, "range": "E4-F#4", "stride_beats": 8 },
+          { "tier": "low", "pillars": 9, "range": "G4-A#4", "stride_beats": 4 },
+          { "tier": "medium", "pillars": 45, "range": "A#4-B4", "stride_beats": 2 },
+          { "tier": "high", "pillars": 27, "range": "C5-D5", "stride_beats": 1 },
+          { "tier": "highest", "pillars": 2, "range": "G#5", "stride_beats": 0.5 }
+        ],
+        "synthesis_modes_tested": ["modal_bell", "simultaneous_height_slice", "phonograph_record_spin_256hz", "vocal_sympathetic_30cents_10_of_125", "gamelan_kotekan_layering", "profile_wavetable"]
+      },
+      "public_data_sources": [
+        { "name": "UNESCO Nomination Dossier (INTACH Bengaluru Chapter 2020 survey)", "url": "https://whc.unesco.org/en/list/1670/documents/" },
+        { "name": "Rijksmuseum ~1870 Archive Photographs (CC0)", "type": "public_domain_photos" }
+      ]
+    },
+    {
+      "id": "chichen-itza-el-castillo",
+      "name": "El Castillo (Temple of Kukulcán)",
+      "location": "Chichén Itzá, Yucatán, Mexico",
+      "era": "c. 800–1200 CE (Maya)",
+      "coordinates": { "lat": 20.6829, "lon": -88.5686 },
+      "unesco_id": 483,
+      "material": "limestone_masonry",
+      "channel_videos": [
+        { "id": "ddLHKz7g7rM", "title": "I Tested Your Ideas at the Maya Pyramid That Chirps, Part 1", "duration": "11:20" },
+        { "id": "9_WwRv0Ixc0", "title": "Part 2: Death Whistle, Echo of the Echo", "duration": "14:39" },
+        { "id": "THub2-d59Ps", "title": "The Maya Pyramid That Chirps | 1 Hour of El Castillo Bells", "duration": "1:00:01" }
+      ],
+      "architecture": {
+        "base_width_m": 55.3,
+        "pyramid_height_m": 24.0,
+        "temple_superstructure_height_m": 6.0,
+        "terraces": 9,
+        "staircases": 4,
+        "steps_per_staircase": 91,
+        "total_steps_with_top_platform": 365,
+        "step_riser_m": 0.264,
+        "step_tread_m": 0.262,
+        "staircase_slope_deg": 45.2
+      },
+      "acoustics_and_sonification": {
+        "physical_effect": "Bragg diffraction grating / periodic staircase scattering (quetzal bird chirp echo)",
+        "chirp_sweep_hz": { "start": 796, "end": 471, "extended_upper_hz": 922, "duration_ms": 177 },
+        "calendrical_cycles_sonified": ["13 Ajaw k'atun wheel (13-pointed star, ~256 yr)", "Venus 584-day synodic cycle (13 pentagons, 104 yr)"],
+        "excitations_tested": ["handclap", "tunkul_slit_drum", "huehuetl_drum", "conch_shell", "aztec_death_whistle", "footsteps", "1000_clappers"]
+      },
+      "public_data_sources": [
+        { "name": "N. F. Declercq et al., J. Acoust. Soc. Am. 116 (2004) 3328–3335", "doi": "10.1121/1.1764833" },
+        { "name": "D. Lubman, Acoustical Society of America (1998) — Archaeological Acoustic Study of Chirped Echo", "type": "peer_reviewed_paper" },
+        { "name": "S. Frühholz et al., Communications Psychology 2 (2024) — Aztec Death Whistle Acoustics", "type": "peer_reviewed_paper" },
+        { "name": "P. J. J. Valentini (1880) K'atun Wheel & S. G. Morley (1915) Maya Day Signs", "type": "public_domain_drawings" }
+      ]
+    },
+    {
+      "id": "borobudur",
+      "name": "Borobudur Temple",
+      "location": "Magelang, Central Java, Indonesia",
+      "era": "c. 780–840 CE (Sailendra Dynasty)",
+      "coordinates": { "lat": -7.6079, "lon": 110.2038 },
+      "unesco_id": 592,
+      "material": "andesite_volcanic_weathered",
+      "channel_videos": [
+        { "id": "M3bmf3ezqrM", "title": "What does Borobudur sound like? The largest Buddhist temple on Earth", "duration": "short" },
+        { "id": "i0sRRvwFtM4", "title": "The Number 73: the Aztec Calendar, the Mandala of Venus and Borobudur", "duration": "7:15" }
+      ],
+      "architecture": {
+        "base_width_m": 123.0,
+        "current_height_m": 35.0,
+        "original_height_m": 42.0,
+        "platforms_total": 9,
+        "square_terraces": 6,
+        "circular_terraces": 3,
+        "perforated_stupas": 72,
+        "central_stupa": 1,
+        "total_upper_stupas": 73,
+        "stupa_ring_distribution": [32, 24, 16]
+      },
+      "acoustics_and_sonification": {
+        "deepest_tone_hz": 132,
+        "deepest_tone_note": "C3",
+        "scan_direction": "ground_up",
+        "numerical_motif": "72 + 1 = 73 stupas (32, 24, 16 concentric rings + apex)"
+      },
+      "public_data_sources": [
+        { "name": "F. C. Wilsen & C. W. Mieling (1873) Borobudur Sections & Plans (Tropenmuseum / Wikimedia CC BY-SA 3.0)", "type": "architectural_drawings" },
+        { "name": "UNESCO World Heritage Dossier #592 (Borobudur Temple Compounds)", "url": "https://whc.unesco.org/en/list/592/" },
+        { "name": "Registered Relief Depth (RRD) Borobudur Dataset & Ritsumeikan/Harvard CAMLab 3D TLS Surveys", "type": "3d_research_data" }
+      ]
+    },
+    {
+      "id": "ellora-kailasa",
+      "name": "Kailasa Temple (Cave 16)",
+      "location": "Ellora, Maharashtra, India",
+      "era": "c. 756–773 CE (Rashtrakuta Dynasty)",
+      "coordinates": { "lat": 20.0238, "lon": 75.1790 },
+      "unesco_id": 243,
+      "material": "basalt_volcanic_dense",
+      "channel_videos": [
+        { "id": "qQyeKy9AD3s", "title": "This temple was carved from the top down. What does that sound like?", "duration": "short" }
+      ],
+      "architecture": {
+        "courtyard_length_m": 82.0,
+        "courtyard_width_m": 46.0,
+        "peak_height_m": 32.6,
+        "excavation_mass_tonnes": 200000,
+        "construction_type": "Monolithic top-down rock-cut basalt excavation"
+      },
+      "acoustics_and_sonification": {
+        "deepest_tone_hz": 185,
+        "deepest_tone_note": "F#3",
+        "scan_direction": "top_down",
+        "acoustic_note": "Open-sky deep rock-cut courtyard produces strong horizontal canyon/cliff flutter echoes combined with enclosed rock-cut mandapa interior"
+      },
+      "public_data_sources": [
+        { "name": "E. B. Havell (1915) South Elevation & Popular Science Monthly (1892) Ground Plan (Public Domain)", "type": "architectural_drawings" },
+        { "name": "UNESCO World Heritage Dossier #243 (Ellora Caves)", "url": "https://whc.unesco.org/en/list/243/" }
+      ]
+    },
+    {
+      "id": "stonehenge",
+      "name": "Stonehenge",
+      "location": "Wiltshire, England, UK",
+      "era": "c. 3000–2000 BCE (Neolithic / Bronze Age)",
+      "coordinates": { "lat": 51.1789, "lon": -1.8262 },
+      "unesco_id": 373,
+      "material": "sarsen_silcrete_stone",
+      "channel_videos": [
+        { "id": "FdvQrOTPRWc", "title": "Stonehenge today vs complete: hear the difference", "duration": "short" }
+      ],
+      "architecture": {
+        "sarsen_circle_diameter_m": 30.0,
+        "model_2200bc_total_stones": 157,
+        "video_comparison_stones": { "surviving_great_stones": 34, "complete_designed_great_stones": 75 }
+      },
+      "acoustics_and_sonification": {
+        "measured_mid_freq_rt60_s": 0.64,
+        "measurement_positions": 61,
+        "acoustic_finding": "Complete outer sarsen ring + lintels creates an unexpectedly reverberant open-air enclosure (~0.64 s RT60) amplifying speech & music inside while shielding outside"
+      },
+      "public_data_sources": [
+        { "name": "Trevor Cox, Bruno Fazenda, Susan Greaney (2020) — Stonehenge 1:12 Scale Model Impulse Responses (University of Salford Figshare)", "doi": "10.1016/j.jas.2020.105218", "type": "open_impulse_responses" }
+      ]
+    },
+    {
+      "id": "dendera-hathor",
+      "name": "Temple of Hathor & Dendera Zodiac",
+      "location": "Dendera, Qena Governorate, Egypt (Zodiac in Musée du Louvre, Paris)",
+      "era": "c. 54 BCE – 50 CE (Ptolemaic / Roman Egypt)",
+      "coordinates": { "lat": 26.1422, "lon": 32.6702 },
+      "material": "sandstone_carved",
+      "channel_videos": [
+        { "id": "5Qt91hffkeI", "title": "The only complete map of an ancient sky, in sound — Dendera", "duration": "short" }
+      ],
+      "architecture": {
+        "hypostyle_hall_length_m": 43.0,
+        "hypostyle_hall_height_m": 27.0,
+        "hypostyle_columns": 24,
+        "column_height_m": 17.0,
+        "zodiac_slab_m": { "length": 2.55, "width": 2.53, "disc_diameter": 2.50 },
+        "zodiac_radial_elements": { "supporting_women": 4, "falcon_pairs": 4, "zodiac_signs": 12, "decans": 36 }
+      },
+      "acoustics_and_sonification": {
+        "sonification_method": "Each carved astronomical figure on the circular zodiac relief assigned a tone by geometric measure",
+        "hall_acoustics": "Dense 24-column sandstone forest diffuses reflections for ritual chanting and sistrum percussion"
+      },
+      "public_data_sources": [
+        { "name": "Description de l'Égypte (1809–1822) Planisphere Drawing (Public Domain)", "type": "public_domain_drawings" },
+        { "name": "Musée du Louvre Collection — Dendera Zodiac (Inv. D 38 / E 13482)", "type": "museum_catalog" }
+      ]
+    },
+    {
+      "id": "isfahan-sheikh-lotfollah",
+      "name": "Sheikh Lotfollah Mosque",
+      "location": "Isfahan, Iran",
+      "era": "1603–1619 CE (Safavid Dynasty)",
+      "coordinates": { "lat": 32.6573, "lon": 51.6788 },
+      "unesco_id": 115,
+      "material": "glazed_ceramic_tile_brick_dome",
+      "channel_videos": [
+        { "id": "YJJ9ltdM5hI", "title": "One Dome, Two Sounds: the Sheikh Lotfollah Mosque in Isfahan as Sand and Water", "duration": "3:17" },
+        { "id": "AEASz4BNGVI", "title": "What Does This Dome Sound Like? Sheikh Lotfollah Mosque, Isfahan", "duration": "short" }
+      ],
+      "architecture": {
+        "dome_type": "Single-shell glazed masonry dome",
+        "outer_dome_diameter_m": 22.0,
+        "outer_dome_height_m": 32.0,
+        "radial_pattern": "Central sunburst surrounded by concentric rings of 32 shrinking lozenges"
+      },
+      "acoustics_and_sonification": {
+        "estimated_rt60_s": [1.5, 2.5],
+        "acoustic_effect": "Single-shell glazed dome focal reflection toward central floor",
+        "instruments_used_in_video": ["Santur (sand mode)", "Ney, Oud, Frame Drum (water mode)"]
+      },
+      "public_data_sources": [
+        { "name": "UNESCO World Heritage Dossier #115 (Meidan Emam, Esfahan)", "url": "https://whc.unesco.org/en/list/115/" },
+        { "name": "Wikimedia Commons Straight-On Dome Photogrammetry Reference (Phillip Maiwald, CC BY-SA 3.0)", "type": "open_imagery" }
+      ]
+    },
+    {
+      "id": "istanbul-suleymaniye",
+      "name": "Süleymaniye Mosque",
+      "location": "Istanbul, Turkey",
+      "era": "1550–1557 CE (Ottoman Empire, Mimar Sinan)",
+      "coordinates": { "lat": 41.0161, "lon": 28.9640 },
+      "unesco_id": 356,
+      "material": "horasan_lime_plaster_historic",
+      "channel_videos": [
+        { "id": "xy8nY0_NrIM", "title": "Sila Eser · Bach / Casadesus Viola Concerto in C minor, with the Süleymaniye Dome", "duration": "14:07" }
+      ],
+      "architecture": {
+        "interior_footprint_m": { "length": 59.0, "width": 58.0 },
+        "central_dome_diameter_m": 26.5,
+        "central_dome_height_m": 53.0,
+        "interior_volume_m3": 95000,
+        "dome_helmholtz_jars_sebu": 224,
+        "dome_radial_rays": 16
+      },
+      "acoustics_and_sonification": {
+        "measured_rt60_empty_125hz_s": [15.0, 20.0],
+        "measured_rt60_occupied_mid_s": [4.0, 5.0],
+        "helmholtz_absorber_band_hz": [63, 250],
+        "video_measured_dome_tones_count": 13,
+        "video_lowest_dome_tone_hz": 783,
+        "video_lowest_dome_tone_note": "G5",
+        "sympathetic_coupling": "Live viola tuned to dome pitch triggers dome partials only when hitting matching frequencies"
+      },
+      "public_data_sources": [
+        { "name": "CAHRISMA Project (Conservation of Acoustical Heritage by the Revival and Identification of Sinan's Mosques' Acoustics)", "type": "acoustic_research_dataset" },
+        { "name": "Z. Sü Gül, M. Çalışkan, A. Tavukçuoğlu (METU) — On The Acoustics of Süleymaniye Mosque (Megaron / JASA)", "type": "peer_reviewed_papers" }
+      ]
+    },
+    {
+      "id": "tenochtitlan-sun-stone",
+      "name": "Aztec Sun Stone (Piedra del Sol)",
+      "location": "Tenochtitlan (National Museum of Anthropology, Mexico City)",
+      "era": "c. 1502–1521 CE (Mexica / Aztec)",
+      "material": "basalt_volcanic_dense",
+      "channel_videos": [
+        { "id": "T6EYSupgPZg", "title": "The Aztec Sun Stone in Sound - One Hour of the 260-Day Count (13 × 20)", "duration": "1:00:01" },
+        { "id": "fjwY2-ik-Xo", "title": "260 days of the Mexica (Aztecs) draw a star", "duration": "short" }
+      ],
+      "architecture": {
+        "diameter_m": 3.58,
+        "thickness_m": 0.98,
+        "mass_kg": 24590,
+        "radial_rings": "20 day signs × 13 trecena numbers = 260-day tonalpohualli cycle"
+      },
+      "acoustics_and_sonification": {
+        "rhythm_system": "Polyrhythmic 13 × 20 interlocking cycle (260 beats); 73 × 260 = 52 × 365 Calendar Round"
+      },
+      "public_data_sources": [
+        { "name": "Wikimedia Commons High-Res Orthographic Sun Stone Imagery (CC BY-SA 4.0) & Alexander von Humboldt (1810) Dresden Codex Plates (PD)", "type": "open_imagery" }
+      ]
+    },
+    {
+      "id": "rosslyn-apprentice-pillar",
+      "name": "Rosslyn Chapel (Apprentice Pillar)",
+      "location": "Roslin, Midlothian, Scotland, UK",
+      "era": "1446–1484 CE",
+      "material": "sandstone_carved",
+      "channel_videos": [
+        { "id": "GDGx00VubAU", "title": "What If the Apprentice Pillar Turned Like a Music Box?", "duration": "short" }
+      ],
+      "architecture": {
+        "chapel_length_m": 21.0,
+        "chapel_height_m": 13.0,
+        "pillar_height_m": 2.4,
+        "helical_features": "8 carved dragons at base, 4 helical spiraling vines along shaft"
+      },
+      "acoustics_and_sonification": {
+        "main_tone_hz": 286,
+        "main_tone_note": "D4",
+        "sonification_method": "Cylindrical music-box rotation reading 4 helical vine reliefs"
+      },
+      "public_data_sources": [
+        { "name": "Andrew Kerr (1877) Architectural Section Drawing & Cornell University Library ~1865 Archive Photo", "type": "public_domain_drawings" }
+      ]
+    }
+  ],
+  "cathedral_rose_windows_and_open_irs": {
+    "featured_sites": [
+      "Notre-Dame de Paris", "Chartres Cathedral", "Strasbourg Cathedral", "Stephansdom (Vienna)",
+      "Duomo di Milano", "Durham Cathedral", "Canterbury Cathedral", "St Paul's Cathedral (London)",
+      "Palma Cathedral", "Alcobaça Monastery", "Lazarica (Serbia)", "St. Patrick's Cathedral (NY)",
+      "Whitby Abbey", "Chapelle de Languidou", "Funchal Cathedral (Madeira, C#5 / 569 Hz)"
+    ],
+    "open_impulse_response_libraries": [
+      {
+        "name": "University of York OpenAIR Library (IRs & Anechoic)",
+        "url": "https://webfiles.york.ac.uk/OPENAIR/IRs/",
+        "includes": ["York Minster", "St Paul's Cathedral", "Durham Cathedral", "Maes Howe", "Newgrange", "Hamilton Mausoleum", "Lady Chapel St Albans"]
+      },
+      {
+        "name": "OpenAirLib Web Audio JS Wrapper",
+        "url": "https://github.com/UoYWEAVER/OpenAirLib"
+      }
+    ]
+  }
+}

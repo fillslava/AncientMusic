@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "ancient-temple-synth": {
+      "command": "E:/AI/AncientMusic/build/temple_mcp.exe",
+      "args": [
+        "--data-dir",
+        "E:/AI/AncientMusic/data",
+        "--renders-dir",
+        "E:/AI/AncientMusic/renders"
+      ]
+    }
+  }
+}

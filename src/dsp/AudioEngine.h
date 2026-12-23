@@ -1,11 +1,13 @@
 #pragma once
 
 #include "core/Sequencer.h"
+#include "core/Score.h"
 #include "core/TempleModel.h"
 #include "core/TuningSystem.h"
 #include "core/Types.h"
 #include "dsp/MicResonator.h"
 #include "dsp/PillarVoice.h"
+#include "dsp/TakeRecorder.h"
 #include "dsp/TempleAcoustics3D.h"
 #include "dsp/VerticalWaveField.h"
 
@@ -31,6 +33,8 @@ struct TelemetrySnapshot {
     std::vector<int> sympatheticallyExcitedPillars;
     std::vector<WavefrontEvent> activeWavefronts;
     std::array<float, 256> spectrumBins{};
+    float scoreSeconds = 0.0f;
+    bool scorePlaying = false;
 };
 
 class AudioEngine {
@@ -50,6 +54,7 @@ public:
     bool isRealtimeRunning() const { return realtimeRunning_.load(); }
     bool isMicActive() const { return micEnabled_.load(); }
     void setMicEnabled(bool enabled);
+    void setVoiceResonance(bool on) { resonate_.store(on); }
     void setMicGain(float gain);
     void setMicToleranceCents(float cents);
     void setMicVoiceWetMix(float mix);
@@ -74,7 +79,10 @@ public:
     void setVoiceParams(const VoiceParams& params);
     VoiceParams voiceParams() const { return voiceParams_; }
     void setAcousticsParams(const AcousticsParams& params);
-    AcousticsParams acousticsParams() const { return acoustics_.params(); }
+    AcousticsParams acousticsParams() const { return acousticsParams_; }
+    const std::filesystem::path& dataDir() const { return dataDir_; }
+    void loadScore(Score score, bool play);
+    TakeRecorder& recorder() { return recorder_; }
 
     // Triggering & sequencing
     void strikePillarByIndex(int idx, float velocity = 0.85f);
@@ -85,8 +93,8 @@ public:
     void setSequenceMode(SequenceMode mode, float staggerSec = 0.10f);
     void startSequencer();
     void stopSequencer();
-    SequenceMode sequenceMode() const { return sequencer_.mode(); }
-    bool sequencerRunning() const { return sequencer_.isRunning(); }
+    SequenceMode sequenceMode() const { return sequenceMode_; }
+    bool sequencerRunning() const { return sequencerRunning_; }
 
     // Visual wave field (advanced on UI thread or during offline render)
     void setSelectedPillarIndex(int idx) { selectedPillarIdx_.store(idx); }
@@ -122,6 +130,8 @@ private:
             SetListener,
             SetVoiceParams,
             SetAcousticsParams,
+            SetMicGain,
+            SetMicTolerance,
             StartSeq,
             StopSeq,
             SetSeqMode
@@ -134,6 +144,7 @@ private:
     };
 
     void pushCommand(const Command& cmd);
+    void strikeNow(int index, float velocity);
     void drainCommands();
     void renderFramesInternal(const float* micIn, float* stereoOut, uint32_t frameCount);
     void recordWavefront(const Vec3& origin, float freqHz, float amp, int pillarId);
@@ -144,6 +155,13 @@ private:
     TempleModel temple_;
     TuningSystem tuning_;
     Sequencer sequencer_;
+    SequenceMode sequenceMode_ = SequenceMode::Manual;
+    bool sequencerRunning_ = false;
+    Score score_;
+    TakeRecorder recorder_;
+    size_t nextHit_ = 0;
+    uint32_t scoreFrame_ = 0;
+    bool scorePlaying_ = false;
     TempleAcoustics3D acoustics_;
     MicResonator micResonator_;
     MicResonanceResult micResult_;
@@ -152,7 +170,14 @@ private:
     std::vector<PillarVoice> voices_;
     std::vector<float> currentPillarFreqs_;
     VoiceParams voiceParams_{};
-    ListenerPose listener_{};
+    AcousticsParams acousticsParams_{};
+    ListenerPose listener_{}, listenerTarget_{};
+    std::vector<uint32_t> propagationTail_;
+    uint32_t moveRemaining_ = 0;
+    uint32_t voiceTail_ = 0;
+    double sweepStart_ = 0.0;
+    bool wasVocal_ = false;
+    bool wasSweeping_ = false;
 
     // Lock-free SPSC command ring buffer (UI -> Audio thread)
     static constexpr size_t kCmdRingSize = 256;
@@ -164,16 +189,19 @@ private:
     double audioTimeSec_ = 0.0;
     std::atomic<bool> realtimeRunning_{false};
     std::atomic<bool> micEnabled_{false};
+    std::atomic<bool> resonate_{true};
     std::atomic<float> micVoiceWetMix_{0.75f};
     std::atomic<bool> synthVocalEnabled_{false};
     std::atomic<float> synthVocalFreqHz_{130.81f};
     std::atomic<bool> synthVocalSweep_{false};
     std::atomic<int> selectedPillarIdx_{38}; // Default: Pillar #39 (first central dome pillar)
 
-    std::mutex telemetryMutex_;
+    mutable std::mutex telemetryMutex_;
     TelemetrySnapshot telemetry_;
     std::array<float, 512> fftInput_{};
     size_t fftWritePos_ = 0;
+    std::array<float, 512> publishedFft_{};
+    std::array<float, kMaxPillars> pendingPulses_{};
 
     // Opaque miniaudio device handle
     struct MaDeviceImpl;

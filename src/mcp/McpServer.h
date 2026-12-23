@@ -26,6 +26,8 @@ private:
     nlohmann::json toolSetListenerPosition(const nlohmann::json& args);
     nlohmann::json toolSetTuning(const nlohmann::json& args);
     nlohmann::json toolSetPillarInstrument(const nlohmann::json& args);
+    std::filesystem::path outputPath(const std::string& name, const char* extension) const;
+    nlohmann::json toolRenderScore(const nlohmann::json& args);
     nlohmann::json toolSimulateStrikeExperiment(const nlohmann::json& args);
     nlohmann::json toolSimulateVocalResonance(const nlohmann::json& args);
     nlohmann::json toolCompareTuning432Vs440(const nlohmann::json& args);

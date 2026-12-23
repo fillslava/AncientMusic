@@ -48,6 +48,7 @@ inline bool writeStereoWav16(const std::filesystem::path& path,
         pcm[i] = static_cast<int16_t>(s * 32767.0f);
     }
     out.write(reinterpret_cast<const char*>(pcm.data()), dataSize);
+    out.close();
     return out.good();
 }
 

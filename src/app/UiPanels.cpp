@@ -25,6 +25,16 @@ void drawTempleUiPanels(AudioEngine& engine,
                         CameraState& camera,
                         const TelemetrySnapshot& telemetry,
                         UiState& ui) {
+    if (ui.compact) {
+        ImGui::SetNextWindowPos({12,12});
+        ImGui::Begin("Listening",nullptr,ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoDecoration);
+        ImGui::Text("F1  Controls    F2  %s    Home  Center", camera.walking ? "Orbit" : "Walk");
+        ImGui::Text("Arrows  Move    Right-drag  %s",camera.walking ? "Turn" : "Orbit");
+        if(engine.isMicActive()) ImGui::TextColored({1,.58f,.33f,1},"LIVE MIC   Space to mute");
+        ImGui::End();
+        drawPerformance(engine,telemetry,ui);
+        return;
+    }
     // 1. Left Control Dock: Temple, 432 Hz Tuning, Instruments, Live Mic Singing
     ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(375, 760), ImGuiCond_FirstUseEver);
@@ -45,15 +55,24 @@ void drawTempleUiPanels(AudioEngine& engine,
         if (fittedCombo("Temple", &ui.currentPresetIdx, presets)) {
             auto pid = static_cast<TemplePresetId>(ui.currentPresetIdx);
             if (engine.loadTemplePreset(pid)) {
+                ui.sequenceModeIdx = 0;
                 renderer.rebuildForTemple(engine.temple());
                 ui.statusBanner = std::string("Loaded ") + templeDisplayName(pid);
+            } else {
+                ui.currentPresetIdx = static_cast<int>(engine.temple().presetId());
+                ui.statusBanner = "Could not load hall. Check the data folder.";
             }
         }
 
+        if (ImGui::Button(camera.walking ? "F2  Orbit view" : "F2  Walk inside")) camera.walking = !camera.walking;
+        ImGui::SameLine();
+        if (ImGui::Button("F1  Hide panels")) ui.compact=true;
+        ImGui::TextDisabled("Arrows move  /  Right-drag %s",camera.walking ? "turns" : "orbits");
+        const auto& room=engine.temple().room();
         ListenerPose lp = telemetry.listener;
         bool moved = false;
-        moved |= ImGui::SliderFloat("Listener X (m)", &lp.pos.x, -15.0f, 15.0f, "%.2f");
-        moved |= ImGui::SliderFloat("Listener Z (m)", &lp.pos.z, -15.0f, 15.0f, "%.2f");
+        moved |= ImGui::SliderFloat("Listener X (m)", &lp.pos.x, -.5f*room.lengthM, .5f*room.lengthM, "%.2f");
+        moved |= ImGui::SliderFloat("Listener Z (m)", &lp.pos.z, -.5f*room.widthM, .5f*room.widthM, "%.2f");
         moved |= ImGui::SliderFloat("Height Y (m)", &lp.pos.y, 0.5f, 4.2f, "%.2f");
         float yawDeg = lp.yawRad * 57.29578f;
         if (ImGui::SliderFloat("Facing Yaw (deg)", &yawDeg, -180.0f, 180.0f, "%.0f")) {
@@ -68,12 +87,14 @@ void drawTempleUiPanels(AudioEngine& engine,
         }
         ImGui::SameLine();
         if (ImGui::Button("Top Map")) {
+            camera.walking = false;
             camera.target = glm::vec3(0.0f, 0.0f, 0.0f);
             camera.distance = 24.0f;
             camera.pitch = 1.48f;
         }
         ImGui::SameLine();
         if (ImGui::Button("East Door")) {
+            camera.walking = false;
             camera.target = glm::vec3(0.0f, 2.0f, 0.0f);
             camera.distance = 17.0f;
             camera.yaw = 0.0f;
@@ -81,8 +102,69 @@ void drawTempleUiPanels(AudioEngine& engine,
         }
     }
 
+    {
+        const auto& room=engine.temple().room();
+        AcousticsParams ap = engine.acousticsParams();
+        bool apChanged = ImGui::Checkbox("Room reflections", &ap.roomEnabled);
+        ImGui::SameLine();
+        ImGui::TextDisabled("Target %.1f s",ap.rt60Scale * room.targetRT60);
+        apChanged |= ImGui::SliderFloat("Early echoes", &ap.earlyGain, 0.f, 1.f, "%.2f");
+        apChanged |= ImGui::SliderFloat("Temple Reverb Wet", &ap.reverbWet, 0.0f, 1.0f, "%.2f");
+        apChanged |= ImGui::SliderFloat("Stone RT60 Scale", &ap.rt60Scale, 0.3f, 3.0f, "%.2fx");
+        if (apChanged) engine.setAcousticsParams(ap);
+    }
+
+    // --- Live Microphone Singing & Sympathetic Resonance ---
+    if (ImGui::CollapsingHeader("2. Sing in the hall", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::TextColored(ImVec4(1,.79f,.42f,1),"Headphones first. Start at low volume.");
+        bool micOn = engine.isMicActive();
+        if (ImGui::Checkbox("Live mic  /  Windows default input", &micOn)) {
+            if (engine.isRealtimeRunning()) engine.setMicEnabled(micOn);
+            else if (micOn) engine.startRealtimeAudio(true);
+            ui.micFailed = micOn && !engine.isMicActive();
+        }
+        if (ui.micFailed) ImGui::TextWrapped("Mic unavailable. Check Windows input and microphone privacy settings.");
+        if (engine.isMicActive()) {
+            ImGui::ProgressBar(std::min(1.f, telemetry.micRms*5.f), ImVec2(-1,12), "Input");
+        }
+        if (ImGui::Checkbox("Let nearby pitches excite pillars", &ui.resonate))
+            engine.setVoiceResonance(ui.resonate);
+        if (ImGui::SliderFloat("Mic Gain", &ui.micGain, 0.1f, 5.0f, "%.2f")) {
+            engine.setMicGain(ui.micGain);
+        }
+        if (ImGui::SliderFloat(toleranceLabel, &ui.micToleranceCents, 10.0f, 60.0f, "±%.0f c")) {
+            engine.setMicToleranceCents(ui.micToleranceCents);
+        }
+        if (ImGui::SliderFloat("Voice Temple Reverb Mix", &ui.micVoiceWet, 0.0f, 1.0f, "%.2f")) {
+            engine.setMicVoiceWetMix(ui.micVoiceWet);
+        }
+
+        ImGui::TextDisabled("0 = dry voice    1 = room return only");
+        bool synthChanged = false;
+        synthChanged |= ImGui::Checkbox("Synthetic AUM Chant", &ui.synthVocalOn);
+        ImGui::SameLine();
+        synthChanged |= ImGui::Checkbox("Sweep 70-230 Hz", &ui.synthVocalSweep);
+        synthChanged |= ImGui::SliderFloat("AUM Chant Hz", &ui.synthVocalHz, 65.0f, 350.0f, "%.2f Hz");
+        if (synthChanged) {
+            engine.setSyntheticVocal(ui.synthVocalOn, ui.synthVocalHz, ui.synthVocalSweep);
+        }
+
+        auto noteInfo = engine.tuning().analyzeFrequency(telemetry.detectedMicHz);
+        ImGui::PushTextWrapPos();
+        if (telemetry.micVoiced) {
+            ImGui::TextColored(ImVec4(0.35f, 1.0f, 0.68f, 1.0f),
+                               "Voice: %.1f Hz (%s %+.0fc | Swara: %s)",
+                               telemetry.detectedMicHz, noteInfo.noteName.c_str(),
+                               noteInfo.centsOffset, noteInfo.swaraName.c_str());
+        } else {
+            ImGui::TextDisabled("Voice: silent (sing or enable AUM test chant)");
+        }
+        ImGui::Text("Sympathetically Excited Pillars: %zu", telemetry.sympatheticallyExcitedPillars.size());
+        ImGui::PopTextWrapPos();
+    }
+
     // --- 432 Hz vs 440 Hz Tuning Lab ---
-    if (ImGui::CollapsingHeader("2. 432 Hz Tuning Lab & Swaras", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (ImGui::CollapsingHeader("3. 432 Hz Tuning Lab & Swaras", ImGuiTreeNodeFlags_DefaultOpen)) {
         float refA4 = engine.referenceA4Hz();
         if (ImGui::Button("A4 = 440 Hz (Standard)")) {
             engine.setReferenceA4Hz(440.0f);
@@ -108,17 +190,19 @@ void drawTempleUiPanels(AudioEngine& engine,
     }
 
     // --- Swappable Pillar Instruments & Sequencer ---
-    if (ImGui::CollapsingHeader("3. Pillar Instruments & Sequencer", ImGuiTreeNodeFlags_DefaultOpen)) {
-        const char* instNames[6] = {
-            "Modal Bell / Soapstone",
-            "Bansuri Flute (+2 Oct)",
-            "42-Pipe Temple Organ",
-            "Rubbed 64-Groove Stone",
-            "Profile Wavetable",
-            "Breath Drone (10.5s LFO)"
-        };
-        if (fittedCombo("Instrument (all)", &ui.globalInstrumentIdx, instNames)) {
-            engine.setGlobalInstrument(static_cast<InstrumentType>(ui.globalInstrumentIdx));
+    if (ImGui::CollapsingHeader("4. Pillar Instruments & Sequencer", ImGuiTreeNodeFlags_DefaultOpen)) {
+        const auto& group = engine.temple().pillars();
+        bool mixed = !group.empty() && std::any_of(group.begin(), group.end(),
+            [&](const auto& p) { return p.instrument != group.front().instrument; });
+        const char* all = "Instrument (all)";
+        ImGui::SetNextItemWidth(-labelSpace(all));
+        const char* preview = mixed || group.empty() ? "Mixed voices" : instrumentDisplayName(group.front().instrument);
+        if (ImGui::BeginCombo(all, preview)) {
+            for (int i = 0; i < 7; ++i) {
+                auto inst = static_cast<InstrumentType>(i);
+                if (ImGui::Selectable(instrumentDisplayName(inst))) engine.setGlobalInstrument(inst);
+            }
+            ImGui::EndCombo();
         }
 
         VoiceParams vp = engine.voiceParams();
@@ -130,8 +214,6 @@ void drawTempleUiPanels(AudioEngine& engine,
 
         AcousticsParams ap = engine.acousticsParams();
         bool apChanged = false;
-        apChanged |= ImGui::SliderFloat("Temple Reverb Wet", &ap.reverbWet, 0.0f, 1.0f, "%.2f");
-        apChanged |= ImGui::SliderFloat("Stone RT60 Scale", &ap.rt60Scale, 0.3f, 3.0f, "%.2fx");
         apChanged |= ImGui::Checkbox("El Castillo 91-Step Bragg Chirp", &ap.enableBraggChirp);
         apChanged |= ImGui::Checkbox("Suleymaniye Helmholtz Jars", &ap.enableHelmholtz);
         if (apChanged) engine.setAcousticsParams(ap);
@@ -165,47 +247,14 @@ void drawTempleUiPanels(AudioEngine& engine,
         ImGui::SameLine();
         if (ImGui::Button("Strike All")) engine.strikeAllPillars(0.70f);
         ImGui::SameLine();
-        if (ImGui::Button("Silence")) engine.silenceAll();
+        if (ImGui::Button("Silence")) {
+            if (engine.isMicActive()) engine.setMicEnabled(false);
+            engine.silenceAll();
+            ui.synthVocalOn = false;
+        }
     }
 
-    // --- Live Microphone Singing & Sympathetic Resonance ---
-    if (ImGui::CollapsingHeader("4. Live Mic & Sympathetic Resonance", ImGuiTreeNodeFlags_DefaultOpen)) {
-        bool micOn = engine.isMicActive();
-        if (ImGui::Checkbox("Enable Live Microphone Input (WASAPI)", &micOn)) {
-            engine.setMicEnabled(micOn);
-        }
-        if (ImGui::SliderFloat("Mic Gain", &ui.micGain, 0.1f, 5.0f, "%.2f")) {
-            engine.setMicGain(ui.micGain);
-        }
-        if (ImGui::SliderFloat(toleranceLabel, &ui.micToleranceCents, 10.0f, 60.0f, "±%.0f c")) {
-            engine.setMicToleranceCents(ui.micToleranceCents);
-        }
-        if (ImGui::SliderFloat("Voice Temple Reverb Mix", &ui.micVoiceWet, 0.0f, 1.0f, "%.2f")) {
-            engine.setMicVoiceWetMix(ui.micVoiceWet);
-        }
 
-        bool synthChanged = false;
-        synthChanged |= ImGui::Checkbox("Synthetic AUM Chant", &ui.synthVocalOn);
-        ImGui::SameLine();
-        synthChanged |= ImGui::Checkbox("Sweep 70-230 Hz", &ui.synthVocalSweep);
-        synthChanged |= ImGui::SliderFloat("AUM Chant Hz", &ui.synthVocalHz, 65.0f, 350.0f, "%.2f Hz");
-        if (synthChanged) {
-            engine.setSyntheticVocal(ui.synthVocalOn, ui.synthVocalHz, ui.synthVocalSweep);
-        }
-
-        auto noteInfo = engine.tuning().analyzeFrequency(telemetry.detectedMicHz);
-        ImGui::PushTextWrapPos();
-        if (telemetry.micVoiced) {
-            ImGui::TextColored(ImVec4(0.35f, 1.0f, 0.68f, 1.0f),
-                               "Voice: %.1f Hz (%s %+.0fc | Swara: %s)",
-                               telemetry.detectedMicHz, noteInfo.noteName.c_str(),
-                               noteInfo.centsOffset, noteInfo.swaraName.c_str());
-        } else {
-            ImGui::TextDisabled("Voice: silent (sing or enable AUM test chant)");
-        }
-        ImGui::Text("Sympathetically Excited Pillars: %zu", telemetry.sympatheticallyExcitedPillars.size());
-        ImGui::PopTextWrapPos();
-    }
 
     ImGui::PopItemWidth();
     ImGui::Separator();
@@ -213,7 +262,7 @@ void drawTempleUiPanels(AudioEngine& engine,
     ImGui::End();
 
     // 2. Right Panel: Vertical Sound-Wave Inspector (Signal Strength in Time Dimension)
-    ImGui::SetNextWindowPos(ImVec2(900, 12), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x-377, 12), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(365, 580), ImGuiCond_FirstUseEver);
     ImGui::Begin("Vertical Sound Wave & Telemetry");
 
@@ -238,7 +287,7 @@ void drawTempleUiPanels(AudioEngine& engine,
             engine.strikePillarByIndex(sel, 0.90f);
         }
         int pInst = static_cast<int>(p.instrument);
-        const char* shortInst[6] = {"Bell", "Flute", "Organ", "Rubbed", "Wavetable", "Drone"};
+        const char* shortInst[7] = {"Bell", "Flute", "Organ", "Rubbed", "Wavetable", "Drone", "Mallet"};
         constexpr const char* voiceLabel = "Voice##one";
         const float minCombo = ImGui::CalcTextSize("Wavetable").x + ImGui::GetFrameHeight()
                              + 2.0f * ImGui::GetStyle().FramePadding.x;
@@ -249,6 +298,13 @@ void drawTempleUiPanels(AudioEngine& engine,
         }
         if (fittedCombo(voiceLabel, &pInst, shortInst)) {
             engine.setPillarInstrument(p.id, static_cast<InstrumentType>(pInst));
+        }
+
+        if (p.instrument == InstrumentType::GlassMallet || p.instrument == InstrumentType::BansuriFlute) {
+            float hz = curHz * (p.instrument == InstrumentType::GlassMallet ? 4.0f :
+                                  std::exp2(float(engine.voiceParams().fluteOctaveShift)));
+            ImGui::TextColored(ImVec4(.47f,.88f,.89f,1), "Playing %s at %.2f Hz",
+                               engine.tuning().analyzeFrequency(hz).noteName.c_str(), hz);
         }
 
         // Live 1D Vertical Signal Strength Plot along Pillar Height (Floor -> Ceiling)
@@ -270,7 +326,7 @@ void drawTempleUiPanels(AudioEngine& engine,
         const float cellH = canvasSize.y / static_cast<float>(kVerticalTiers / stepY);
         for (int t = 0; t < kWaveHistoryFrames; t += stepX) {
             for (int y = 0; y < kVerticalTiers; y += stepY) {
-                float v = engine.waveField().historySample(y, t);
+                float v = engine.waveField().historySample(y, t, sel);
                 float a = std::clamp(std::abs(v) * 1.8f, 0.0f, 1.0f);
                 if (a < 0.03f) continue;
                 ImU32 col = (v >= 0.0f)
@@ -292,15 +348,26 @@ void drawTempleUiPanels(AudioEngine& engine,
     ImGui::TextWrapped("Master Peak L: %.2f | R: %.2f | Wavefronts: %zu",
                 telemetry.masterPeakL, telemetry.masterPeakR, telemetry.activeWavefronts.size());
 
-    if (ImGui::Button("Export 4s WAV (renders/export.wav)")) {
-        std::vector<float> wav;
-        engine.strikePillarByIndex(sel, 0.9f);
-        engine.renderOffline(4.0f, wav, false);
-        if (writeStereoWav16("renders/export.wav", wav, AudioEngine::kDefaultSampleRate)) {
-            ui.statusBanner = "Exported renders/export.wav";
+    if (!pillars.empty() && ImGui::Button("Export 4s WAV (renders/export.wav)")) {
+        // Offline bounce must never advance the live device or its sequencer.
+        AudioEngine bounce;
+        if (bounce.initialize(engine.temple().presetId(), engine.dataDir())) {
+            bounce.setReferenceA4Hz(engine.referenceA4Hz());
+            bounce.setListenerPose(engine.listenerPose());
+            bounce.setAcousticsParams(engine.acousticsParams());
+            bounce.setVoiceParams(engine.voiceParams());
+            bounce.setPillarInstrument(pillars[sel].id, pillars[sel].instrument);
+            bounce.strikePillarByIndex(sel, 0.9f);
+            std::vector<float> wav;
+            bounce.renderOffline(4.0f, wav, false);
+            std::error_code ec;
+            std::filesystem::create_directories("renders", ec);
+            ui.statusBanner = !ec && writeStereoWav16("renders/export.wav", wav)
+                ? "Exported renders/export.wav" : "Cannot write renders/export.wav";
         }
     }
     ImGui::End();
+    drawPerformance(engine, telemetry, ui);
 }
 
 } // namespace temple

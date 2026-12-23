@@ -13,7 +13,8 @@ class VerticalWaveField {
 public:
     void resize(size_t numPillars) {
         pillars_.assign(numPillars, PillarWaveState{});
-        selectedHistory_.fill(0.0f);
+        history_.assign(numPillars * kVerticalTiers * kWaveHistoryFrames, 0.0f);
+        selected_ = 0;
         historyWriteCol_ = 0;
     }
 
@@ -83,14 +84,14 @@ public:
             }
         }
 
-        // Record selected pillar's vertical column into the 2D time-height waterfall ring buffer
-        if (selectedPillarIdx >= 0 && selectedPillarIdx < static_cast<int>(pillars_.size())) {
-            const auto& sel = pillars_[selectedPillarIdx];
-            for (int y = 0; y < kVerticalTiers; ++y) {
-                selectedHistory_[y * kWaveHistoryFrames + historyWriteCol_] = sel.u[y];
-            }
-            historyWriteCol_ = (historyWriteCol_ + 1) % kWaveHistoryFrames;
+        // Keep separate columns so changing selection never relabels another
+        // pillar's history. MCP can also inspect a different ID after a render.
+        selected_ = selectedPillarIdx;
+        for (size_t p = 0; p < n; ++p) {
+            size_t base = (p * kWaveHistoryFrames + historyWriteCol_) * kVerticalTiers;
+            std::copy_n(pillars_[p].u.data(), kVerticalTiers, history_.data() + base);
         }
+        historyWriteCol_ = (historyWriteCol_ + 1) % kWaveHistoryFrames;
     }
 
     const std::array<float, kVerticalTiers>& waveAmp(int pillarIdx) const {
@@ -106,10 +107,12 @@ public:
     }
 
     // Read history in chronological order: col 0 = oldest, col kWaveHistoryFrames-1 = newest
-    float historySample(int tierY, int chronologicalCol) const {
+    float historySample(int tierY, int chronologicalCol, int index = -1) const {
+        if (index < 0) index = selected_;
+        if (index < 0 || index >= static_cast<int>(pillars_.size())) return 0;
         int y = std::clamp(tierY, 0, kVerticalTiers - 1);
         int c = (historyWriteCol_ + std::clamp(chronologicalCol, 0, kWaveHistoryFrames - 1)) % kWaveHistoryFrames;
-        return selectedHistory_[y * kWaveHistoryFrames + c];
+        return history_[(index * kWaveHistoryFrames + c) * kVerticalTiers + y];
     }
 
     size_t pillarCount() const { return pillars_.size(); }
@@ -125,7 +128,8 @@ private:
     };
 
     std::vector<PillarWaveState> pillars_;
-    std::array<float, kVerticalTiers * kWaveHistoryFrames> selectedHistory_{};
+    std::vector<float> history_;
+    int selected_ = 0;
     int historyWriteCol_ = 0;
 };
 

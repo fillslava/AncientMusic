@@ -13,7 +13,7 @@ void PillarVoice::configure(const PillarSpec& spec, float sampleRate) {
     sampleRate_ = std::max(8000.0f, sampleRate);
     symmetryFold_ = spec.symmetryFold;
     instrument_ = spec.instrument;
-    rngState_ = 0x9E3779B9u ^ static_cast<uint32_t>(spec.id * 2654435761u);
+    seed_ = 0x9E3779B9u ^ static_cast<uint32_t>(spec.id * 2654435761u);
     buildProfileWavetable(spec.profileRadius);
     setFrequency(spec.baseHzAt440);
     silence();
@@ -25,11 +25,19 @@ void PillarVoice::setFrequency(float freqHz) {
 }
 
 void PillarVoice::setInstrument(InstrumentType type) {
+    if (type != instrument_) silence();
     instrument_ = type;
     updateModalCoefficients();
 }
 
+void PillarVoice::setParams(const VoiceParams& params) {
+    params_ = params;
+    updateModalCoefficients();
+}
+
 void PillarVoice::silence() {
+    phase_ = vibPhase_ = breathPhase_ = smoothAmp_ = 0.0f;
+    rngState_ = seed_;
     for (auto& m : modes_) {
         m.re = 0.0f;
         m.im = 0.0f;
@@ -76,6 +84,16 @@ void PillarVoice::buildProfileWavetable(const std::array<float, kVerticalTiers>&
 }
 
 void PillarVoice::updateModalCoefficients() {
+    // A soft air column needs time to speak. Mallets need a short, pitched attack
+    // and space between fast notes. Compute the time constants off the sample loop.
+    bool flute = instrument_ == InstrumentType::BansuriFlute;
+    bool glass = instrument_ == InstrumentType::GlassMallet;
+    float attack = flute ? 0.025f : (instrument_ == InstrumentType::BreathDrone ? 0.16f : 0.008f);
+    float release = flute ? 0.55f : (glass ? 0.32f : 2.8f);
+    attackCoeff_ = 1.0f - std::exp(-1.0f / (attack * sampleRate_));
+    sustainDecay_ = std::exp(-1.0f / (std::max(0.08f, release * params_.decayScale) * sampleRate_));
+    strikeDecay_ = std::exp(-1.0f / (0.18f * sampleRate_));
+    sympatheticDecay_ = std::exp(-1.0f / (0.35f * sampleRate_));
     // Classic temple bell partials blended with chloritic schist stone bar/cylinder partials
     static const float kBellRatios[kNumModes] = {
         0.50f, 1.00f, 1.183f, 1.506f, 2.00f, 2.514f, 2.662f, 3.011f
@@ -89,6 +107,11 @@ void PillarVoice::updateModalCoefficients() {
     static const float kModeDecaysSec[kNumModes] = {
         6.5f, 5.2f, 3.8f, 3.1f, 2.4f, 1.7f, 1.3f, 0.9f
     };
+    // A pair of close fundamentals and progressively shorter upper partials.
+    // The pillar's folds color the overtone spacing as they do for the bells.
+    static const float glassRatios[] = {1.003f, 1.0f, 2.0f, 3.01f, 4.12f, 5.43f, 6.8f, 8.2f};
+    static const float glassGains[] = {0.25f, 1.0f, 0.34f, 0.18f, 0.21f, 0.10f, 0.07f, 0.045f};
+    static const float glassTimes[] = {1.6f, 2.25f, 0.86f, 0.55f, 0.34f, 0.19f, 0.12f, 0.08f};
 
     const float morph = std::clamp(params_.stoneMorph, 0.0f, 1.0f);
     // Higher flute count (64-point fluted star) adds delicate harmonic shimmer
@@ -97,6 +120,7 @@ void PillarVoice::updateModalCoefficients() {
 
     for (int k = 0; k < kNumModes; ++k) {
         float ratio = kBellRatios[k] * (1.0f - morph) + kStoneRatios[k] * morph;
+        if (glass) ratio = 4.0f * glassRatios[k];
         if (k >= 2) ratio *= fluteShimmer;
         float f = freqHz_ * ratio;
         if (f >= sampleRate_ * 0.45f) {
@@ -110,20 +134,28 @@ void PillarVoice::updateModalCoefficients() {
         modes_[k].cosW = std::cos(w);
         modes_[k].sinW = std::sin(w);
         float t60 = std::max(0.15f, kModeDecaysSec[k] * params_.decayScale * (1.0f - 0.35f * morph));
+        if (glass) t60 = std::max(0.04f, glassTimes[k] * params_.decayScale);
         modes_[k].decay = std::exp(-6.907755f / (t60 * sampleRate_));
         modes_[k].gain = kModeGains[k] * (k >= 4 && symmetryFold_ >= 64 ? 1.35f : 1.0f);
+        if (glass) modes_[k].gain = glassGains[k];
     }
 }
 
 void PillarVoice::strike(float velocity) {
-    float v = std::clamp(velocity, 0.05f, 1.5f);
+    if (velocity <= 0.0f) return;
+    float v = std::min(velocity, 1.5f);
     strikeEnv_ = std::min(1.5f, strikeEnv_ + v);
     sustainEnv_ = std::max(sustainEnv_, v);
 
     // Excite all modal oscillators with velocity-weighted initial energy
     for (int k = 0; k < kNumModes; ++k) {
         if (modes_[k].gain <= 0.0f) continue;
-        modes_[k].re += v * modes_[k].gain * 0.42f;
+        if (instrument_ == InstrumentType::GlassMallet) {
+            // Start at a zero crossing. Stronger strikes bring out the glassy top end.
+            modes_[k].im -= v * modes_[k].gain * (k >= 2 ? 0.18f + 0.42f * v : 0.55f);
+        } else {
+            modes_[k].im -= v * modes_[k].gain * 0.42f;
+        }
     }
 }
 
@@ -146,15 +178,18 @@ float PillarVoice::nextNoise() {
 }
 
 float PillarVoice::processSample() {
+    if (!isActive()) return 0.0f;
     // Decay global envelopes & sympathetic coupling
-    strikeEnv_ *= std::exp(-1.0f / (0.18f * sampleRate_));
-    sustainEnv_ *= std::exp(-1.0f / (std::max(0.6f, 2.8f * params_.decayScale) * sampleRate_));
-    sympatheticLevel_ *= std::exp(-1.0f / (0.35f * sampleRate_));
+    strikeEnv_ *= strikeDecay_;
+    sustainEnv_ *= sustainDecay_;
+    sympatheticLevel_ *= sympatheticDecay_;
     if (strikeEnv_ < 1e-7f) strikeEnv_ = 0.0f;
-    if (sustainEnv_ < 1e-7f) sustainEnv_ = 0.0f;
+    if (sustainEnv_ < 1e-5f) sustainEnv_ = 0.0f;
     if (sympatheticLevel_ < 1e-7f) sympatheticLevel_ = 0.0f;
 
     float activeAmp = std::max(sustainEnv_, sympatheticLevel_);
+    smoothAmp_ += attackCoeff_ * (activeAmp - smoothAmp_);
+    if (smoothAmp_ < 1e-8f) smoothAmp_ = 0.0f;
     float out = 0.0f;
 
     // Always advance modal bank so ModalBell & sympathetic resonance stay coherent
@@ -171,7 +206,9 @@ float PillarVoice::processSample() {
         modalSum += nr;
     }
 
-    if (instrument_ == InstrumentType::ModalBell) {
+    if (instrument_ == InstrumentType::GlassMallet) {
+        out = modalSum;
+    } else if (instrument_ == InstrumentType::ModalBell) {
         // Subtle held breath halo between strikes (10.5s period from b9oUbD2plA4)
         breathPhase_ += kTwoPi / (std::max(1.0f, params_.breathPeriodSec) * sampleRate_);
         if (breathPhase_ >= kTwoPi) breathPhase_ -= kTwoPi;
@@ -187,18 +224,19 @@ float PillarVoice::processSample() {
         float fluteHz = std::min(freqHz_ * octMult, sampleRate_ * 0.40f);
         vibPhase_ += kTwoPi * 5.2f / sampleRate_;
         if (vibPhase_ >= kTwoPi) vibPhase_ -= kTwoPi;
-        float vib = 1.0f + 0.008f * std::sin(vibPhase_);
+        // A brief under-pitch at the attack settles as the air column speaks.
+        float vib = 1.0f + 0.005f * std::sin(vibPhase_) - 0.022f * strikeEnv_ * strikeEnv_;
 
         phase_ += kTwoPi * fluteHz * vib / sampleRate_;
         if (phase_ >= kTwoPi) phase_ -= kTwoPi;
 
         float n = nextNoise();
         noiseLp_ = noiseLp_ + 0.18f * (n - noiseLp_);
-        float jetBreath = noiseLp_ * (0.14f * activeAmp + 0.35f * strikeEnv_);
+        float jetBreath = noiseLp_ * (0.085f * activeAmp + 0.28f * strikeEnv_);
 
         // Soft nonlinear air-jet saturation
         float raw = std::sin(phase_) + 0.32f * std::sin(2.0f * phase_) + 0.11f * std::sin(3.0f * phase_);
-        out = std::tanh((raw * 0.72f + jetBreath) * (0.8f + 0.4f * activeAmp)) * activeAmp * 0.55f;
+        out = std::tanh((raw * 0.72f + jetBreath) * (0.8f + 0.4f * smoothAmp_)) * smoothAmp_ * 0.72f;
     } else if (instrument_ == InstrumentType::PipeOrgan) {
         // 42-pipe temple organ (tallest pipe 2.5m = C#2)
         phase_ += kTwoPi * freqHz_ / sampleRate_;
@@ -214,7 +252,7 @@ float PillarVoice::processSample() {
                 sum += hWeights[h] * std::sin(phase_ * static_cast<float>(h + 1));
             }
         }
-        out = (sum * 0.28f + chiff) * activeAmp;
+        out = (sum * 0.28f + chiff) * smoothAmp_;
     } else if (instrument_ == InstrumentType::RubbedStone) {
         // 64-groove rubbed pillar friction model exciting modal resonators
         float grooveRate = std::max(8.0f, static_cast<float>(symmetryFold_)) * 0.6f;
@@ -236,7 +274,7 @@ float PillarVoice::processSample() {
         float sample = wavetable_[i0] * (1.0f - frac) + wavetable_[i1] * frac;
         // Gentle 1-pole anti-harshness filter
         prevOut_ = prevOut_ + 0.35f * (sample - prevOut_);
-        out = prevOut_ * activeAmp * 0.55f;
+        out = prevOut_ * smoothAmp_ * 0.55f;
     } else if (instrument_ == InstrumentType::BreathDrone) {
         // Slow 10.5s breathing meditative stone drone
         breathPhase_ += kTwoPi / (std::max(1.0f, params_.breathPeriodSec) * sampleRate_);
@@ -246,7 +284,7 @@ float PillarVoice::processSample() {
         phase_ += kTwoPi * freqHz_ / sampleRate_;
         if (phase_ >= kTwoPi) phase_ -= kTwoPi;
         float drone = std::sin(phase_) + 0.30f * std::sin(2.0f * phase_) + 0.14f * std::sin(3.0f * phase_);
-        out = drone * 0.32f * breath * std::max(activeAmp, 0.25f * sustainEnv_);
+        out = drone * 0.32f * breath * smoothAmp_;
     }
 
     lastOut_ = out;

@@ -18,7 +18,8 @@ struct MicResonanceResult {
 
 class MicResonator {
 public:
-    static constexpr int kYinWindow = 1024;
+    // At 48 kHz a 70 Hz period spans 686 samples. YIN uses only half the window.
+    static constexpr int kYinWindow = 2048;
 
     void configure(float sampleRate, size_t numPillars);
     void reset();

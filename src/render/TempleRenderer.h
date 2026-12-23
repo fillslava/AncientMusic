@@ -16,6 +16,9 @@ struct CameraState {
     float yaw = 0.65f;
     float pitch = 0.48f;
     float fovDeg = 48.0f;
+    bool walking = false;
+    float tilt = .10f;
+    ListenerPose ears{};
 
     glm::vec3 position() const;
     glm::mat4 viewMatrix() const;
@@ -60,7 +63,7 @@ private:
     };
 
     void destroyMeshes();
-    MeshGpu buildPillarMesh(const PillarSpec& spec);
+    MeshGpu buildPillarMesh(const PillarSpec& spec, bool belur);
     MeshGpu buildUnitRingLine(int segments);
     MeshGpu buildFloorGrid(float halfSize);
     MeshGpu buildDomeWireframe(float radius, float depth);
@@ -68,6 +71,7 @@ private:
 
     unsigned int compileProgram(const char* vsSrc, const char* fsSrc);
 
+    unsigned int hallProg_ = 0;
     unsigned int pillarProg_ = 0;
     unsigned int basicProg_ = 0;
     unsigned int waveTex_ = 0;

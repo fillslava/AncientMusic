@@ -21,7 +21,7 @@ public:
     void configure(const PillarSpec& spec, float sampleRate);
     void setFrequency(float freqHz);
     void setInstrument(InstrumentType type);
-    void setParams(const VoiceParams& params) { params_ = params; }
+    void setParams(const VoiceParams& params);
 
     void strike(float velocity = 0.85f);
     void exciteSympathetic(float energy, float incomingHz);
@@ -32,7 +32,7 @@ public:
     float currentFrequency() const { return freqHz_; }
     float lastSample() const { return lastOut_; }
     float envelopeLevel() const { return envLevel_; }
-    bool isActive() const { return envLevel_ > 1e-5f || sympatheticLevel_ > 1e-5f; }
+    bool isActive() const { return sustainEnv_ > 0 || sympatheticLevel_ > 0 || envLevel_ > 0; }
     InstrumentType instrument() const { return instrument_; }
 
 private:
@@ -69,6 +69,12 @@ private:
     float prevOut_ = 0.0f;
     float lastOut_ = 0.0f;
     float envLevel_ = 0.0f;
+    float smoothAmp_ = 0.0f;
+    float attackCoeff_ = 0.0f;
+    float sustainDecay_ = 0.0f;
+    float strikeDecay_ = 0.0f;
+    float sympatheticDecay_ = 0.0f;
+    uint32_t seed_ = 0;
     uint32_t rngState_ = 0x12345678u;
 };
 

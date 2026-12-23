@@ -44,6 +44,111 @@ void main() {
 }
 )";
 
+// Inside the hall, render the five bays on each side and a coffered ceiling.
+// From above, the shell falls away to expose the instrument.
+inline const char* kHallVert = R"(
+#version 330 core
+uniform mat4 vp;
+out vec3 p;
+flat out int face;
+void main(){
+    int k[6]=int[](0,1,2,2,1,3);
+    int i=k[gl_VertexID%6];
+    vec2 uv=vec2(i%2,i/2);
+    face=gl_VertexID/6;
+    vec2 v=24.*uv-12.;
+    if(face<2) p=vec3(v.x,face==0?-.003:4.8,v.y);
+    else if(face<4) p=vec3(v.x,4.8*uv.y,face==2?12.:-12.);
+    else p=vec3(face==4?12.:-12.,4.8*uv.y,v.x);
+    gl_Position=vp*vec4(p,1.);
+}
+)";
+
+inline const char* kHallFrag = R"(
+#version 330 core
+uniform vec3 eye;
+uniform vec3 columns[42];
+in vec3 p;
+flat in int face;
+out vec4 FragColor;
+float hash(vec2 p) {
+    vec3 q=fract(p.xyx*vec3(.1031,.103,.0973));
+    q+=dot(q,q.yzx+33.33);
+    return fract((q.x+q.y)*q.z);
+}
+float noise(vec2 p) {
+    vec2 i=floor(p),f=fract(p);
+    f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+               mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);
+}
+float line(float d,float w){return 1.-smoothstep(w,w+max(.001,fwidth(d)),abs(d));}
+float lotus(vec2 q){
+    float r=length(q), a=atan(q.y,q.x);
+    float petals=0.;
+    for(int i=1;i<=3;i++){
+        float f=float(i);
+        float l=abs(r-(f*.24+.09*cos(a*8.*f)));
+        petals+=line(l,.009)+.45*line(r-f*.245-.106,.012);
+    }
+    return petals+line(r-.96,.018)+line(r-.91,.008)+line(r-.13,.018);
+}
+void main() {
+    vec2 uv=face<2?p.xz:vec2(face<4?p.x:p.z,p.y);
+    float grit=.55*noise(uv*1.6)+.25*noise(uv*11.)+.13*noise(uv*52.)+.07*noise(uv*260.);
+    vec3 sun=vec3(1.,.729,.391);
+    vec3 stone=vec3(.20,.183,.16)*(.48+grit);
+    vec3 c=stone;
+    if(face==0){
+        vec2 tile=p.xz/vec2(1.2,.8);
+        vec2 edge=.5-abs(fract(tile)-.5);
+        float seam=min(edge.x,edge.y);
+        float r=length(p.xz);
+        float trim=line(r-2.28,.03)+line(r-2.12,.012)+line(r-2.02,.024);
+        float ao=1.,shadow=1.;
+        for(int i=0;i<42;i++){
+            vec2 q=p.xz-columns[i].xy;
+            float radius=columns[i].z;
+            float d=max(abs(q.x),abs(q.y))-radius*1.4;
+            ao=min(ao,.23+.77*smoothstep(-.02,1.08,d));
+            float t=clamp(dot(q,vec2(-.83,.56)),0.,6.);
+            shadow=min(shadow,.15+.85*smoothstep(radius*.7,radius*1.28+.17*t,
+                        length(q-vec2(-.83,.56)*t)));
+        }
+        float beam=pow(.5+.5*cos((p.x*.63+p.z)*2.65),3.);
+        vec3 refl=normalize(p-eye);
+        float sheen=pow(max(0.,dot(refl,normalize(vec3(.83,-.27,-.55)))),12.);
+        c=stone*(.88+.22*hash(floor(tile))-.64*line(seam,.004));
+        c+=sun*(.14*trim+.065*lotus(uv*.52)*(1.-smoothstep(1.8,2.,r)));
+        c+=sun*(.13+.34*beam+.29*sheen)*shadow*(.45+grit)*(.65+.027*p.x);
+        c*=ao;
+    } else if(face==1){
+        vec2 bay=mod(uv+2.4,4.8)-2.4;
+        float border=max(abs(bay.x),abs(bay.y));
+        float carving=lotus(bay*.52);
+        c=stone*(.55+.48*carving+.12*cos(36.*length(bay)));
+        c+=sun*(.13*carving+.08*line(border-2.1,.04));
+        c*=1.-.53*smoothstep(2.12,2.18,border);
+    } else {
+        vec2 bay=vec2(mod(uv.x+2.4,4.8)-2.4,p.y-2.42);
+        vec2 frame=abs(bay)-vec2(1.80,1.37);
+        float b=max(frame.x,frame.y);
+        vec2 q=fract(bay/.36)-.5;
+        float opening=min(length(q)-.16,abs(q.x)+abs(q.y)-.31);
+        opening=min(opening,length(.5-abs(q))-.094);
+        float lattice=1.-smoothstep(-.02,.024,opening);
+        float halo=.65+.35*noise(uv*.7);
+        c=stone*(.69+.22*cos(52.*b)+.35*line(b-.16,.02));
+        if(b<0.) c=stone*(.48+.65*line(opening-.04,.025))+
+            vec3(1.32,1.06,.68)*lattice*halo*(.86+.25*bay.y);
+        c+=sun*.27*exp(-1.85*max(b,0.))*halo;
+        if(p.y<.85||p.y>4.1) c=stone*(.74+.28*cos(42.*p.y));
+    }
+    float haze=1.-exp(-.027*distance(p,eye));
+    FragColor=vec4(mix(c,vec3(.49,.365,.238),haze),1.);
+}
+)";
+
 inline const char* kPillarFrag = R"(
 #version 330 core
 in vec3 vWorldPos;
@@ -62,8 +167,8 @@ out vec4 FragColor;
 void main() {
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCameraPos - vWorldPos);
-    vec3 key = normalize(vec3(0.0, 6.0, 0.0) - vWorldPos);
-    vec3 fill = normalize(vec3(8.0, 4.0, 6.0));
+    vec3 key = normalize(vec3(12., 3.8, -8.) - vWorldPos);
+    vec3 fill = normalize(vec3(-8.0, 3.0, 6.0));
     vec3 warm = vec3(1.0, 0.86, 0.65);
     vec3 cool = vec3(0.60, 0.78, 1.0);
     float ndl = max(dot(N, key), 0.0);
@@ -77,7 +182,17 @@ void main() {
     float fillSpec = pow(max(dot(N, normalize(fill + V)), 0.0), 36.0);
     vec3 stone = uBaseColor * (0.28 + warm * (0.86 * ndl) + cool * (0.46 * ndf));
     stone += warm * sheen * ndl + cool * (0.20 * fillSpec * ndf + 0.32 * fresnel);
-    stone *= mix(0.62, 1.0, smoothstep(0.0, 0.10, vHeightNorm));
+    vec3 seed=fract(vWorldPos*vec3(21.3,25.9,37.7));
+    seed+=dot(seed,seed.zxy+19.2);
+    float grain=fract((seed.x+seed.y)*seed.z);
+    float veins=sin(vWorldPos.y*25.+sin(vWorldPos.z*17.)+sin(vWorldPos.x*18.));
+    float polish=smoothstep(.31,.38,vHeightNorm)*(1.-smoothstep(.75,.89,vHeightNorm));
+    stone *= (.65+.12*grain+.032*veins-.16*polish);
+    vec3 R=reflect(-V,N);
+    float windows=pow(abs(cos(atan(R.x,R.z)*8.)),16.)*exp(-4.*abs(R.y-.125));
+    stone+=vec3(1.,.84,.59)*windows*(.13+.48*polish);
+    stone *= mix(.35,1.,smoothstep(.0,.13,vHeightNorm))*(1.-.38*smoothstep(.78,1.,vHeightNorm));
+    stone=mix(stone,vec3(.49,.365,.238),1.-exp(-.027*distance(uCameraPos,vWorldPos)));
 
     // Keep selection and sympathetic cues on the edges, clear of the wave peaks.
     stone += (uSelected * vec3(1.0, 0.78, 0.28) + uSympathetic * vec3(0.15, 1.0, 0.62))
@@ -90,9 +205,9 @@ void main() {
     float core = smoothstep(0.28, 0.80 + aa, amplitude);
     vec3 wave = mix(vec3(0.04, 0.75, 1.0), vec3(1.0, 0.60, 0.08),
                     smoothstep(-aa, aa, vWaveVal));
-    float intensity = band * (0.56 + 0.12 * uEnvelope + 0.24 * core);
+    float intensity = band * (0.36 + 0.10 * uEnvelope + 0.19 * core);
     vec3 color = mix(stone, wave, intensity) + vec3(0.08, 0.19, 0.08) * core;
-    FragColor = vec4(color, 1.0);
+    FragColor = vec4(color + vec3(1.,.56,.14)*min(.55,uEnvelope*.72), 1.0);
 }
 )";
 

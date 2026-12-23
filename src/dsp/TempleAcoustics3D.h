@@ -7,6 +7,7 @@
 namespace temple {
 
 struct AcousticsParams {
+    bool roomEnabled = true;
     float reverbWet = 0.55f;
     float rt60Scale = 1.0f;
     float earlyGain = 0.45f;
@@ -33,7 +34,8 @@ public:
                           float& outDirectL,
                           float& outDirectR,
                           float& outReverbSendL,
-                          float& outReverbSendR);
+                          float& outReverbSendR,
+                          float directGain = 1.f);
 
     // Process accumulated reverb send through 8x8 Hadamard FDN (+ optional Bragg chirp & Helmholtz jars)
     void processLateField(float sendL, float sendR, float& outWetL, float& outWetR);
@@ -64,6 +66,8 @@ private:
     float readFrac(const std::vector<float>& buf, size_t writePos, float delaySamples) const;
     void updateFdnCoefficients();
 
+    float roomMix_ = 1.0f;
+    bool started_ = false;
     RoomGeometry room_{};
     AcousticsParams params_{};
     float sampleRate_ = 48000.0f;

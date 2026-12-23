@@ -18,7 +18,8 @@ enum class InstrumentType : int {
     PipeOrgan = 2,
     RubbedStone = 3,
     ProfileWavetable = 4,
-    BreathDrone = 5
+    BreathDrone = 5,
+    GlassMallet = 6
 };
 
 inline const char* instrumentTypeName(InstrumentType t) {
@@ -29,6 +30,7 @@ inline const char* instrumentTypeName(InstrumentType t) {
         case InstrumentType::RubbedStone:      return "rubbed_stone";
         case InstrumentType::ProfileWavetable: return "profile_wavetable";
         case InstrumentType::BreathDrone:      return "breath_drone";
+        case InstrumentType::GlassMallet:      return "glass_mallet";
     }
     return "modal_bell";
 }
@@ -41,6 +43,7 @@ inline const char* instrumentDisplayName(InstrumentType t) {
         case InstrumentType::RubbedStone:      return "Rubbed 64-Groove Stone";
         case InstrumentType::ProfileWavetable: return "Profile Wavetable";
         case InstrumentType::BreathDrone:      return "Breath Drone (10.5s LFO)";
+        case InstrumentType::GlassMallet:      return "Glass Mallet (+2 Oct)";
     }
     return "Modal Bell / Soapstone";
 }
@@ -52,6 +55,7 @@ inline bool parseInstrumentType(const std::string& s, InstrumentType& out) {
     if (s == "rubbed_stone" || s == "rubbed")           { out = InstrumentType::RubbedStone; return true; }
     if (s == "profile_wavetable" || s == "wavetable")   { out = InstrumentType::ProfileWavetable; return true; }
     if (s == "breath_drone" || s == "drone")            { out = InstrumentType::BreathDrone; return true; }
+    if (s == "glass_mallet" || s == "mallet")          { out = InstrumentType::GlassMallet; return true; }
     return false;
 }
 

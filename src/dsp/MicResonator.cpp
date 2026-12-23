@@ -104,8 +104,8 @@ void MicResonator::pushSample(float sample,
     writeIdx_ = (writeIdx_ + 1) % kYinWindow;
     ++hopCounter_;
 
-    // Update pitch & sympathetic pillar matching every 256 samples (~5.3 ms at 48 kHz)
-    if (hopCounter_ >= 256) {
+    // Update pitch & sympathetic pillar matching every 512 samples (~10.7 ms at 48 kHz)
+    if (hopCounter_ >= 512) {
         hopCounter_ = 0;
 
         float sumSq = 0.0f;

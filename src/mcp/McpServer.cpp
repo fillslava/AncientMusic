@@ -21,6 +21,25 @@ bool McpServer::initialize(const std::filesystem::path& dataDir,
     return engine_.initialize(TemplePresetId::Belur42, dataDir_);
 }
 
+std::filesystem::path McpServer::outputPath(const std::string& name, const char* extension) const {
+    namespace fs = std::filesystem;
+    fs::path rel(name);
+    if (rel.has_root_path() || rel.extension() != extension || name.find(':') != std::string::npos ||
+        name.find('\0') != std::string::npos)
+        throw std::invalid_argument(std::string("Use a relative ") + extension + " filename under renders");
+    auto root = fs::weakly_canonical(rendersDir_);
+    for (const auto& part : rel) {
+        auto str = part.string();
+        if (str.empty() || str.back() == '.' || str.back() == ' ')
+            throw std::invalid_argument("Invalid output path component");
+    }
+    auto path = fs::weakly_canonical(root / rel);
+    auto inside = path.lexically_relative(root);
+    if (inside.empty() || *inside.begin() == ".." || path.extension() != extension || fs::is_directory(path))
+        throw std::invalid_argument("Invalid render destination");
+    return path;
+}
+
 json McpServer::metricsToJson(const AcousticMetrics& m) {
     json peaks = json::array();
     for (const auto& [hz, db] : m.dominantPeaksHzDb) {
@@ -68,8 +87,18 @@ json McpServer::buildToolsList() const {
             }}
         },
         {
+            {"name", "set_room_acoustics"},
+            {"description", "Switch reflections on or off. Adjust early reflections, late level and decay. Explicit score wet and decay values take precedence."},
+            {"inputSchema", {{"type","object"}, {"properties", {
+                {"enabled", {{"type","boolean"}}},
+                {"early_gain", {{"type","number"},{"minimum",0},{"maximum",1}}},
+                {"reverb_wet", {{"type","number"},{"minimum",0},{"maximum",1}}},
+                {"rt60_scale", {{"type","number"},{"minimum",0.3},{"maximum",3}}}
+            }}}}
+        },
+        {
             {"name", "set_tuning"},
-            {"description", "Set global reference pitch A4 in Hz (e.g. 432.0 or 440.0) and return shifted pillar frequencies & Indian swaras."},
+            {"description", "Set reference pitch A4 (380-480 Hz). Use get_temple_state for shifted pillar frequencies and swaras."},
             {"inputSchema", {
                 {"type", "object"},
                 {"properties", {{"reference_a4_hz", {{"type", "number"}}}}},
@@ -78,7 +107,7 @@ json McpServer::buildToolsList() const {
         },
         {
             {"name", "set_pillar_instrument"},
-            {"description", "Swap pillar synthesis instrument (modal_bell, bansuri_flute, pipe_organ, rubbed_stone, profile_wavetable, breath_drone) globally or for specific pillar IDs."},
+            {"description", "Swap pillar synthesis instrument (modal_bell, bansuri_flute, pipe_organ, rubbed_stone, profile_wavetable, breath_drone, glass_mallet) globally or for specific pillar IDs."},
             {"inputSchema", {
                 {"type", "object"},
                 {"properties", {
@@ -88,6 +117,29 @@ json McpServer::buildToolsList() const {
                     {"stone_morph", {{"type", "number"}}}
                 }},
                 {"required", json::array({"instrument"})}
+            }}
+        },
+        {
+            {"name", "render_score"},
+            {"description", "Render timed music in the current hall at the current listener. Each event is [beat from zero, pillar ID, velocity 0.001..1]. Map instrument names to pillar IDs in voices, e.g. {\"glass_mallet\":[39,41]}. Uses independent score settings (default A4 440, BPM 72). Include decay time in duration_sec. Writes a stereo WAV under renders."},
+            {"inputSchema", {
+                {"type", "object"},
+                {"properties", {
+                    {"output_name", {{"type","string"}}},
+                    {"bpm", {{"type","number"},{"minimum",20},{"maximum",300}}},
+                    {"duration_sec", {{"type","number"},{"minimum",0.5},{"maximum",180}}},
+                    {"normalize_peak_dbfs", {{"type","number"},{"minimum",-24},{"maximum",-1}}},
+                    {"reference_a4_hz", {{"type","number"},{"minimum",380},{"maximum",480}}},
+                    {"decay_scale", {{"type","number"},{"minimum",0.3},{"maximum",2.5}}},
+                    {"flute_octave_shift", {{"type","integer"},{"minimum",0},{"maximum",3}}},
+                    {"stone_morph", {{"type","number"},{"minimum",0},{"maximum",1}}},
+                    {"reverb_wet", {{"type","number"},{"minimum",0},{"maximum",1}}},
+                    {"rt60_scale", {{"type","number"},{"minimum",0.3},{"maximum",3}}},
+                    {"voices", {{"type","object"},{"additionalProperties", {{"type","array"},{"items",{{"type","integer"}}}}}}},
+                    {"events", {{"type","array"},{"minItems",1},{"maxItems",4096},
+                                {"items", {{"type","array"},{"minItems",3},{"maxItems",3},{"items",{{"type","number"}}}}}}}
+                }},
+                {"required", json::array({"duration_sec", "voices", "events"})}
             }}
         },
         {
@@ -157,7 +209,7 @@ json McpServer::buildToolsList() const {
         },
         {
             {"name", "render_acoustic_map_png"},
-            {"description", "Render a 1024x1024 PNG showing the 2D temple pillar layout, listener at center of 4 pillars, sympathetically glowing pillars, and the selected pillar's vertical sound wave signal-strength heatmap."},
+            {"description", "Render a 1024x768 PNG showing the 2D temple pillar layout, current listener, sympathetically glowing pillars, and the selected pillar's vertical sound wave signal-strength heatmap."},
             {"inputSchema", {
                 {"type", "object"},
                 {"properties", {
@@ -179,6 +231,11 @@ json McpServer::buildResourcesList() const {
         {
             {"uri", "temple://data/temples.json"},
             {"name", "All Featured Temples Acoustic & Architectural Catalog"},
+            {"mimeType", "application/json"}
+        },
+        {
+            {"uri", "temple://data/river-of-steps.json"},
+            {"name", "River of Steps | Belur example for render_score"},
             {"mimeType", "application/json"}
         }
     });
@@ -210,6 +267,10 @@ json McpServer::toolGetTempleState() {
         {"reference_a4_hz", engine_.referenceA4Hz()},
         {"reference_shift_cents", engine_.tuning().referenceShiftCents()},
         {"central_dome_sa_hz", engine_.tuning().saHz()},
+        {"room_enabled", engine_.acousticsParams().roomEnabled},
+        {"early_gain", engine_.acousticsParams().earlyGain},
+        {"reverb_wet", engine_.acousticsParams().reverbWet},
+        {"rt60_scale", engine_.acousticsParams().rt60Scale},
         {"listener", {
             {"x", snap.listener.pos.x},
             {"y", snap.listener.pos.y},
@@ -239,7 +300,8 @@ json McpServer::toolSetTemplePreset(const json& args) {
 }
 
 json McpServer::toolSetListenerPosition(const json& args) {
-    if (args.contains("preset") && args["preset"].get<std::string>() == "center_4_pillars") {
+    if (args.contains("preset")) {
+        if (args.at("preset") != "center_4_pillars") return {{"error", "Unknown listener preset"}};
         engine_.resetListenerToCenter4Pillars();
     } else {
         ListenerPose lp = engine_.listenerPose();
@@ -252,11 +314,13 @@ json McpServer::toolSetListenerPosition(const json& args) {
         engine_.setListenerPose(lp);
     }
     auto lp = engine_.listenerPose();
-    return {{"status", "ok"}, {"listener", {{"x", lp.pos.x}, {"y", lp.pos.y}, {"z", lp.pos.z}}}};
+    return {{"status", "ok"}, {"listener", {{"x", lp.pos.x}, {"y", lp.pos.y}, {"z", lp.pos.z},
+                                            {"yaw_deg", lp.yawRad * 57.29578f}}}};
 }
 
 json McpServer::toolSetTuning(const json& args) {
-    float a4 = args.value("reference_a4_hz", 440.0f);
+    float a4 = args.at("reference_a4_hz").get<float>();
+    if (a4 < 380 || a4 > 480) return {{"error", "A4 must be in 380-480 Hz"}};
     engine_.setReferenceA4Hz(a4);
     return {
         {"status", "ok"},
@@ -268,14 +332,19 @@ json McpServer::toolSetTuning(const json& args) {
 }
 
 json McpServer::toolSetPillarInstrument(const json& args) {
-    std::string instStr = args.value("instrument", "modal_bell");
+    std::string instStr = args.at("instrument").get<std::string>();
     InstrumentType inst;
     if (!parseInstrumentType(instStr, inst)) {
         return {{"error", "Unknown instrument: " + instStr}};
     }
     VoiceParams vp = engine_.voiceParams();
-    if (args.contains("flute_octave_shift")) vp.fluteOctaveShift = args["flute_octave_shift"].get<int>();
+    if (args.contains("flute_octave_shift")) {
+        const auto& shift = args.at("flute_octave_shift");
+        if (!shift.is_number_integer() || shift < 0 || shift > 3) return {{"error", "Flute shift must be 0-3"}};
+        vp.fluteOctaveShift = shift.get<int>();
+    }
     if (args.contains("stone_morph")) vp.stoneMorph = args["stone_morph"].get<float>();
+    if (vp.stoneMorph < 0 || vp.stoneMorph > 1) return {{"error", "Stone morph must be 0-1"}};
     engine_.setVoiceParams(vp);
 
     if (args.contains("pillar_ids") && args["pillar_ids"].is_array() && !args["pillar_ids"].empty()) {
@@ -288,8 +357,49 @@ json McpServer::toolSetPillarInstrument(const json& args) {
     return {{"status", "ok"}, {"instrument", instrumentTypeName(inst)}};
 }
 
+json McpServer::toolRenderScore(const json& args) {
+    auto path = outputPath(args.value("output_name", "score.wav"), ".wav");
+    const float target = args.value("normalize_peak_dbfs", -2.0f);
+    if (target < -24 || target > -1) return {{"error","normalize_peak_dbfs must be -24 to -1"}};
+    auto score = Score::parse(args, engine_.temple(), AudioEngine::kDefaultSampleRate);
+    auto count = score.hits.size();
+    float duration = score.durationSec;
+    // Keep an experiment's tuning, voices and wave history intact across score renders.
+    AudioEngine take;
+    if (!take.initialize(engine_.temple().presetId(), dataDir_))
+        return {{"error", "Could not load hall for score"}};
+    take.setListenerPose(engine_.listenerPose());
+    const auto room = engine_.acousticsParams();
+    take.setAcousticsParams(room);
+    if (!args.contains("reverb_wet")) score.wet = room.reverbWet;
+    if (!args.contains("rt60_scale")) score.rt60Scale = room.rt60Scale;
+    take.loadScore(std::move(score), true);
+    std::vector<float> audio;
+    take.renderOffline(duration, audio, false);
+    // Short output ramp protects against an abrupt cut if the last note is still ringing.
+    constexpr size_t fadeFrames = AudioEngine::kDefaultSampleRate / 20;
+    for (size_t i = 0; i < fadeFrames; ++i) {
+        float gain = static_cast<float>(i) / fadeFrames;
+        audio[audio.size() - 2*i - 1] *= gain;
+        audio[audio.size() - 2*i - 2] *= gain;
+    }
+    if (args.contains("normalize_peak_dbfs")) {
+        float peak = 0;
+        for (float sample : audio) peak = std::max(peak, std::abs(sample));
+        if (peak > 1e-6f) {
+            float gain = std::pow(10.0f, target / 20.0f) / peak;
+            for (float& sample : audio) sample *= gain;
+        }
+    }
+    if (!writeStereoWav16(path, audio)) return {{"error", "Could not save score WAV"}};
+    auto metrics = AudioEngine::analyzeAudioBuffer(audio, AudioEngine::kDefaultSampleRate);
+    return {{"status", "ok"}, {"wav_path", path.string()}, {"event_count", count},
+            {"duration_sec", duration}, {"reference_a4_hz", take.referenceA4Hz()},
+            {"metrics", metricsToJson(metrics)}};
+}
+
 json McpServer::toolSimulateStrikeExperiment(const json& args) {
-    std::string outName = args.value("output_name", "strike_experiment.wav");
+    auto wavPath = outputPath(args.value("output_name", "strike_experiment.wav"), ".wav");
     std::string pattern = args.value("pattern", "");
     float stagger = args.value("stagger_sec", 0.10f);
     float duration = std::clamp(args.value("duration_sec", 4.0f), 0.5f, 20.0f);
@@ -300,10 +410,10 @@ json McpServer::toolSimulateStrikeExperiment(const json& args) {
 
     if (!pattern.empty()) {
         SequenceMode mode;
-        if (parseSequenceMode(pattern, mode)) {
-            engine_.setSequenceMode(mode, stagger);
-            engine_.startSequencer();
-        }
+        if (!parseSequenceMode(pattern, mode) || mode == SequenceMode::Manual)
+            return {{"error", "Unknown or non-playing pattern " + pattern}};
+        engine_.setSequenceMode(mode, stagger);
+        engine_.startSequencer();
     } else if (args.contains("pillar_ids") && args["pillar_ids"].is_array() && !args["pillar_ids"].empty()) {
         int firstIdx = -1;
         for (const auto& id : args["pillar_ids"]) {
@@ -313,16 +423,18 @@ json McpServer::toolSimulateStrikeExperiment(const json& args) {
         }
         if (firstIdx >= 0) engine_.setSelectedPillarIndex(firstIdx);
     } else {
-        // Default: strike the 4 central pillars surrounding the listener
-        for (int id = 39; id <= 42; ++id) engine_.strikePillarById(id, 0.85f);
+        int count = 0;
+        for (const auto& p : engine_.temple().pillars()) {
+            if (p.ring == 4 && count++ < 4) engine_.strikePillarById(p.id, 0.85f);
+        }
+        if (!count) return {{"error", "No central pillars in this hall"}};
     }
 
     std::vector<float> audio;
     engine_.renderOffline(duration, audio, true);
     engine_.stopSequencer();
 
-    auto wavPath = rendersDir_ / outName;
-    writeStereoWav16(wavPath, audio, AudioEngine::kDefaultSampleRate);
+    if (!writeStereoWav16(wavPath, audio)) return {{"error", "Could not write WAV"}};
     auto metrics = AudioEngine::analyzeAudioBuffer(audio, AudioEngine::kDefaultSampleRate);
 
     return {
@@ -339,7 +451,7 @@ json McpServer::toolSimulateVocalResonance(const json& args) {
     float duration = std::clamp(args.value("duration_sec", 3.0f), 0.5f, 15.0f);
     float tolCents = args.value("tolerance_cents", 30.0f);
     bool sweep = args.value("sweep", false);
-    std::string outName = args.value("output_name", "vocal_resonance.wav");
+    auto wavPath = outputPath(args.value("output_name", "vocal_resonance.wav"), ".wav");
 
     engine_.silenceAll();
     engine_.stopSequencer();
@@ -351,8 +463,7 @@ json McpServer::toolSimulateVocalResonance(const json& args) {
     auto snap = engine_.snapshotTelemetry();
     engine_.setSyntheticVocal(false);
 
-    auto wavPath = rendersDir_ / outName;
-    writeStereoWav16(wavPath, audio, AudioEngine::kDefaultSampleRate);
+    if (!writeStereoWav16(wavPath, audio)) return {{"error", "Could not write WAV"}};
     auto metrics = AudioEngine::analyzeAudioBuffer(audio, AudioEngine::kDefaultSampleRate);
 
     json excited = json::array();
@@ -399,15 +510,23 @@ json McpServer::toolCompareTuning432Vs440(const json& args) {
             });
         }
         return toolSimulateStrikeExperiment({
-            {"pillar_ids", args.value("pillar_ids", json::array({39, 40, 41, 42}))},
+            {"pillar_ids", args.value("pillar_ids", json::array())},
             {"duration_sec", duration},
             {"output_name", prefix + "_" + tag + ".wav"}
         });
     };
 
-    json res440 = runForA4(440.0f, "440hz");
-    json res432 = runForA4(432.0f, "432hz");
+    json res440, res432;
+    try {
+        res440 = runForA4(440.0f, "440hz");
+        res432 = runForA4(432.0f, "432hz");
+    } catch (...) {
+        engine_.setReferenceA4Hz(origA4);
+        throw;
+    }
     engine_.setReferenceA4Hz(origA4);
+    if (res440.contains("error")) return res440;
+    if (res432.contains("error")) return res432;
 
     return {
         {"status", "ok"},
@@ -420,14 +539,13 @@ json McpServer::toolCompareTuning432Vs440(const json& args) {
 json McpServer::toolMeasureRoomImpulseResponse(const json& args) {
     Vec3 src{args.value("sx", 2.4f), args.value("sy", 1.6f), args.value("sz", 2.4f)};
     float duration = std::clamp(args.value("duration_sec", 3.5f), 0.5f, 10.0f);
-    std::string outName = args.value("output_name", "temple_ir.wav");
+    auto wavPath = outputPath(args.value("output_name", "temple_ir.wav"), ".wav");
 
     std::vector<float> ir;
     AcousticMetrics m;
     engine_.renderImpulseResponse(src, duration, ir, m);
 
-    auto wavPath = rendersDir_ / outName;
-    writeStereoWav16(wavPath, ir, AudioEngine::kDefaultSampleRate);
+    if (!writeStereoWav16(wavPath, ir)) return {{"error", "Could not write impulse WAV"}};
 
     return {
         {"status", "ok"},
@@ -439,9 +557,9 @@ json McpServer::toolMeasureRoomImpulseResponse(const json& args) {
 }
 
 json McpServer::toolGetVerticalWaveSnapshot(const json& args) {
-    int pillarId = args.value("pillar_id", 39);
-    int idx = engine_.temple().findPillarIndexById(pillarId);
-    if (idx < 0) idx = engine_.selectedPillarIndex();
+    int idx = args.contains("pillar_id") ? engine_.temple().findPillarIndexById(args.at("pillar_id").get<int>())
+                                         : engine_.selectedPillarIndex();
+    if (idx < 0) return {{"error", "Unknown pillar ID"}};
 
     const auto& amp = engine_.waveField().waveAmp(idx);
     const auto& env = engine_.waveField().waveEnvelope(idx);
@@ -452,7 +570,7 @@ json McpServer::toolGetVerticalWaveSnapshot(const json& args) {
         maxAbs = std::max(maxAbs, std::abs(amp[y]));
     }
     return {
-        {"pillar_id", (idx >= 0 && idx < static_cast<int>(engine_.temple().pillars().size())) ? engine_.temple().pillars()[idx].id : pillarId},
+        {"pillar_id", engine_.temple().pillars().at(idx).id},
         {"tiers", kVerticalTiers},
         {"max_abs_signal", maxAbs},
         {"wave_amplitude_by_height", tiers},
@@ -462,9 +580,9 @@ json McpServer::toolGetVerticalWaveSnapshot(const json& args) {
 
 json McpServer::toolRenderAcousticMapPng(const json& args) {
     std::string outName = args.value("output_name", "acoustic_map.png");
-    int pillarId = args.value("pillar_id", 39);
-    int selIdx = engine_.temple().findPillarIndexById(pillarId);
-    if (selIdx < 0) selIdx = engine_.selectedPillarIndex();
+    int selIdx = args.contains("pillar_id") ? engine_.temple().findPillarIndexById(args.at("pillar_id").get<int>())
+                                            : engine_.selectedPillarIndex();
+    if (selIdx < 0) return {{"error", "Unknown pillar ID"}};
 
     constexpr int W = 1024, H = 768;
     std::vector<unsigned char> img(static_cast<size_t>(W) * H * 4, 255);
@@ -536,7 +654,7 @@ json McpServer::toolRenderAcousticMapPng(const json& args) {
         for (int x = 0; x < pW; ++x) {
             int col = std::clamp(static_cast<int>(static_cast<float>(x) / static_cast<float>(pW) * kWaveHistoryFrames),
                                  0, kWaveHistoryFrames - 1);
-            float v = engine_.waveField().historySample(tier, col);
+            float v = engine_.waveField().historySample(tier, col, selIdx);
             float a = std::clamp(std::abs(v) * 2.2f, 0.0f, 1.0f);
             unsigned char r = (v >= 0.0f) ? static_cast<unsigned char>(25 + 230 * a) : static_cast<unsigned char>(20 + 35 * a);
             unsigned char g = (v >= 0.0f) ? static_cast<unsigned char>(22 + 175 * a) : static_cast<unsigned char>(25 + 175 * a);
@@ -545,11 +663,12 @@ json McpServer::toolRenderAcousticMapPng(const json& args) {
         }
     }
 
-    auto pngPath = rendersDir_ / outName;
+    auto pngPath = outputPath(outName, ".png");
     if (pngPath.has_parent_path()) std::filesystem::create_directories(pngPath.parent_path());
     int ok = stbi_write_png(pngPath.string().c_str(), W, H, 4, img.data(), W * 4);
+    if (!ok) return {{"error","Could not write map"}};
     return {
-        {"status", ok ? "ok" : "error"},
+        {"status", "ok"},
         {"png_path", pngPath.string()},
         {"width", W},
         {"height", H}
@@ -557,11 +676,37 @@ json McpServer::toolRenderAcousticMapPng(const json& args) {
 }
 
 json McpServer::dispatchToolCall(const std::string& name, const json& args) {
+    if (!args.is_object()) return {{"error", "Tool arguments must be an object"}};
+    for (const char* key : {"x","y","z","sx","sy","sz","yaw_deg"}) {
+        if (args.contains(key) && (!args.at(key).is_number() || std::abs(args.at(key).get<double>()) > 10000))
+            return {{"error", "Invalid listener or source coordinates"}};
+    }
+    if (args.contains("pillar_ids")) {
+        const auto& ids = args.at("pillar_ids");
+        if (!ids.is_array()) return {{"error", "Expected an array of pillar IDs"}};
+        for (const auto& id : ids)
+            if (!id.is_number_integer() || id < 1 || id > kMaxPillars ||
+                !engine_.temple().findPillarById(id.get<int>()))
+                return {{"error", "Invalid pillar ID for this hall"}};
+    }
     if (name == "get_temple_state")             return toolGetTempleState();
     if (name == "set_temple_preset")            return toolSetTemplePreset(args);
     if (name == "set_listener_position")        return toolSetListenerPosition(args);
+    if (name == "set_room_acoustics") {
+        auto p = engine_.acousticsParams();
+        p.roomEnabled = args.value("enabled", p.roomEnabled);
+        p.earlyGain = args.value("early_gain", p.earlyGain);
+        p.reverbWet = args.value("reverb_wet", p.reverbWet);
+        p.rt60Scale = args.value("rt60_scale", p.rt60Scale);
+        if (p.earlyGain < 0 || p.earlyGain > 1 || p.reverbWet < 0 || p.reverbWet > 1 ||
+            p.rt60Scale < .3f || p.rt60Scale > 3.f) return {{"error","Invalid room settings"}};
+        engine_.setAcousticsParams(p);
+        return {{"enabled",p.roomEnabled},{"early_gain",p.earlyGain},
+                {"reverb_wet",p.reverbWet},{"rt60_scale",p.rt60Scale}};
+    }
     if (name == "set_tuning")                   return toolSetTuning(args);
     if (name == "set_pillar_instrument")        return toolSetPillarInstrument(args);
+    if (name == "render_score")                return toolRenderScore(args);
     if (name == "simulate_strike_experiment")   return toolSimulateStrikeExperiment(args);
     if (name == "simulate_vocal_resonance")     return toolSimulateVocalResonance(args);
     if (name == "compare_tuning_432_vs_440")    return toolCompareTuning432Vs440(args);
@@ -585,7 +730,10 @@ std::string McpServer::handleMessage(const std::string& jsonLine) {
         return err.dump();
     }
 
-    std::string method = req.value("method", "");
+    if (!req.is_object() || !req.contains("method") || !req.at("method").is_string() ||
+        !req.contains("jsonrpc") || req["jsonrpc"] != "2.0")
+        return json{{"jsonrpc","2.0"},{"id",nullptr},{"error",{{"code",-32600},{"message","Invalid request"}}}}.dump();
+    std::string method = req.at("method");
     bool hasId = req.contains("id") && !req["id"].is_null();
     json id = hasId ? req["id"] : json(nullptr);
 
@@ -593,6 +741,8 @@ std::string McpServer::handleMessage(const std::string& jsonLine) {
         return ""; // JSON-RPC notifications receive no response
     }
 
+    if (req.contains("params") && !req.at("params").is_object())
+        return json{{"jsonrpc","2.0"},{"id",id},{"error",{{"code",-32602},{"message","Invalid params"}}}}.dump();
     json result;
     if (method == "initialize") {
         result = {
@@ -612,9 +762,13 @@ std::string McpServer::handleMessage(const std::string& jsonLine) {
         result = {{"tools", buildToolsList()}};
     } else if (method == "tools/call") {
         const auto& params = req.value("params", json::object());
-        std::string toolName = params.value("name", "");
-        json args = params.value("arguments", json::object());
-        json payload = dispatchToolCall(toolName, args);
+        json payload;
+        try {
+            payload = dispatchToolCall(params.at("name").get<std::string>(),
+                                       params.value("arguments", json::object()));
+        } catch (const std::exception& e) {
+            payload = {{"error", e.what()}};
+        }
         result = {
             {"content", json::array({
                 {{"type", "text"}, {"text", payload.dump(2)}}
@@ -625,13 +779,16 @@ std::string McpServer::handleMessage(const std::string& jsonLine) {
         result = {{"resources", buildResourcesList()}};
     } else if (method == "resources/read") {
         const auto& params = req.value("params", json::object());
-        std::string uri = params.value("uri", "");
+        std::string uri = params.contains("uri") && params["uri"].is_string() ? params["uri"].get<std::string>() : "";
         std::filesystem::path filePath;
         if (uri == "temple://data/belur-42-pillars.json") filePath = dataDir_ / "belur-42-pillars.json";
         else if (uri == "temple://data/temples.json")     filePath = dataDir_ / "temples.json";
+        else if (uri == "temple://data/river-of-steps.json") filePath = dataDir_ / "river-of-steps.json";
         std::ifstream f(filePath);
         std::stringstream ss;
-        if (f.is_open()) ss << f.rdbuf();
+        if (!f.is_open())
+            return json{{"jsonrpc","2.0"},{"id",id},{"error",{{"code",-32002},{"message","Resource unavailable"}}}}.dump();
+        ss << f.rdbuf();
         result = {
             {"contents", json::array({
                 {{"uri", uri}, {"mimeType", "application/json"}, {"text", ss.str()}}

@@ -71,12 +71,28 @@ bool AudioEngine::loadTemplePreset(TemplePresetId preset) {
     bool wasMic = micEnabled_.load();
     if (wasRunning) stopRealtimeAudio();
 
-    if (!temple_.loadPreset(preset, dataDir_)) {
+    TempleModel model;
+    if (!model.loadPreset(preset, dataDir_)) {
+        if (wasRunning) startRealtimeAudio(wasMic);
         return false;
     }
 
-    listener_ = temple_.defaultListener();
+    temple_ = std::move(model);
+    listenerTarget_ = listener_ = temple_.defaultListener();
+    moveRemaining_ = 0;
+    score_ = {};
+    scorePlaying_ = sequencerRunning_ = wasVocal_ = wasSweeping_ = false;
+    sequenceMode_ = SequenceMode::Manual;
+    sequencer_.setMode(sequenceMode_, temple_);
+    scoreFrame_ = voiceTail_ = 0;
+    micResult_ = {};
+    micResult_.excitedPillarIndices.reserve(temple_.pillars().size());
+    micResult_.pillarExcitationEnergy.resize(temple_.pillars().size());
+    pendingPulses_.fill(0);
+    fftInput_.fill(0);
+    publishedFft_.fill(0);
     const auto& pillars = temple_.pillars();
+    propagationTail_.assign(pillars.size(), 0);
     voices_.resize(pillars.size());
     currentPillarFreqs_.resize(pillars.size());
 
@@ -90,6 +106,7 @@ bool AudioEngine::loadTemplePreset(TemplePresetId preset) {
 
     // Reserve +1 source slot for the live singer/listener voice
     acoustics_.configure(temple_.room(), pillars.size() + 1, static_cast<float>(sampleRate_));
+    acousticsParams_ = acoustics_.params();
     micResonator_.configure(static_cast<float>(sampleRate_), pillars.size());
     waveField_.resize(pillars.size());
     sequencer_.stop();
@@ -107,6 +124,9 @@ bool AudioEngine::loadTemplePreset(TemplePresetId preset) {
 
     {
         std::lock_guard<std::mutex> lock(telemetryMutex_);
+        telemetry_ = {};
+        telemetry_.activeWavefronts.reserve(65);
+        telemetry_.sympatheticallyExcitedPillars.reserve(pillars.size());
         telemetry_.listener = listener_;
         telemetry_.pillarEnvelopes.assign(pillars.size(), 0.0f);
         telemetry_.pillarFreqsHz = currentPillarFreqs_;
@@ -144,6 +164,7 @@ bool AudioEngine::startRealtimeAudio(bool enableMic) {
     if (ma_device_start(&maDevice_->device) != MA_SUCCESS) {
         ma_device_uninit(&maDevice_->device);
         maDevice_->initialized = false;
+        if (enableMic) return startRealtimeAudio(false);
         return false;
     }
 
@@ -158,6 +179,8 @@ void AudioEngine::stopRealtimeAudio() {
         ma_device_uninit(&maDevice_->device);
         maDevice_->initialized = false;
     }
+    drainCommands();
+    micEnabled_.store(false);
 }
 
 void AudioEngine::setMicEnabled(bool enabled) {
@@ -170,11 +193,11 @@ void AudioEngine::setMicEnabled(bool enabled) {
 }
 
 void AudioEngine::setMicGain(float gain) {
-    micResonator_.setGain(std::clamp(gain, 0.0f, 8.0f));
+    pushCommand({Command::Type::SetMicGain, 0, std::clamp(gain, 0.0f, 8.0f)});
 }
 
 void AudioEngine::setMicToleranceCents(float cents) {
-    micResonator_.setToleranceCents(std::clamp(cents, 5.0f, 100.0f));
+    pushCommand({Command::Type::SetMicTolerance, 0, std::clamp(cents, 5.0f, 100.0f)});
 }
 
 void AudioEngine::setMicVoiceWetMix(float mix) {
@@ -185,6 +208,37 @@ void AudioEngine::setSyntheticVocal(bool enabled, float freqHz, bool sweepMode) 
     synthVocalFreqHz_.store(std::clamp(freqHz, 60.0f, 1000.0f));
     synthVocalSweep_.store(sweepMode);
     synthVocalEnabled_.store(enabled);
+}
+
+void AudioEngine::loadScore(Score score, bool play) {
+    // Replace vectors only with the callback stopped. No file parsing or score
+    // allocations occur on the audio thread.
+    const bool running = isRealtimeRunning(), mic = isMicActive();
+    if (running) stopRealtimeAudio();
+    silenceAll();
+    setSyntheticVocal(false);
+    setReferenceA4Hz(score.referenceA4Hz);
+    VoiceParams vp;
+    vp.stoneMorph = score.stoneMorph;
+    vp.decayScale = score.decayScale;
+    vp.fluteOctaveShift = score.fluteOctaveShift;
+    setVoiceParams(vp);
+    auto ap = acousticsParams();
+    ap.reverbWet = score.wet;
+    ap.rt60Scale = score.rt60Scale;
+    setAcousticsParams(ap);
+    for (auto [id, voice] : score.instruments) setPillarInstrument(id, voice);
+    score_ = std::move(score);
+    nextHit_ = scoreFrame_ = 0;
+    scorePlaying_ = play;
+    if (running) startRealtimeAudio(mic);
+}
+
+void AudioEngine::strikeNow(int index, float velocity) {
+    if (index < 0 || index >= static_cast<int>(voices_.size())) return;
+    voices_[index].strike(velocity);
+    const auto& p = temple_.pillars()[index];
+    recordWavefront(p.position, currentPillarFreqs_[index], velocity, p.id);
 }
 
 void AudioEngine::pushCommand(const Command& cmd) {
@@ -204,27 +258,30 @@ void AudioEngine::pushCommand(const Command& cmd) {
 }
 
 void AudioEngine::drainCommands() {
-    while (cmdTail_.load(std::memory_order_acquire) != cmdHead_.load(std::memory_order_relaxed)) {
+    while (cmdTail_.load(std::memory_order_relaxed) != cmdHead_.load(std::memory_order_acquire)) {
         size_t tail = cmdTail_.load(std::memory_order_relaxed);
         const Command& cmd = cmdRing_[tail];
         switch (cmd.type) {
             case Command::Type::StrikeIndex:
-                if (cmd.iVal >= 0 && cmd.iVal < static_cast<int>(voices_.size())) {
-                    voices_[cmd.iVal].strike(cmd.fVal);
-                    waveField_.triggerPulse(cmd.iVal, cmd.fVal);
-                    const auto& p = temple_.pillars()[cmd.iVal];
-                    recordWavefront(p.position, currentPillarFreqs_[cmd.iVal], cmd.fVal, p.id);
-                }
+                strikeNow(cmd.iVal, cmd.fVal);
                 break;
             case Command::Type::SilenceAll:
                 for (auto& v : voices_) v.silence();
                 acoustics_.reset();
+                micResonator_.reset();
+                micResult_.voiced = false;
+                micResult_.detectedHz = micResult_.rmsLevel = 0;
+                micResult_.excitedPillarIndices.clear();
+                wasVocal_ = wasSweeping_ = scorePlaying_ = false;
+                voiceTail_ = 0;
+                std::fill(propagationTail_.begin(), propagationTail_.end(), 0);
+                sequencer_.stop();
                 break;
             case Command::Type::SetFreqAll: {
-                tuning_.referenceA4Hz = cmd.fVal;
+                TuningSystem tuning{cmd.fVal};
                 const auto& pillars = temple_.pillars();
                 for (size_t i = 0; i < voices_.size(); ++i) {
-                    float f = tuning_.scaleFreq(pillars[i].baseHzAt440);
+                    float f = tuning.scaleFreq(pillars[i].baseHzAt440);
                     voices_[i].setFrequency(f);
                     currentPillarFreqs_[i] = f;
                 }
@@ -234,7 +291,6 @@ void AudioEngine::drainCommands() {
                 for (size_t i = 0; i < voices_.size(); ++i) {
                     auto t = static_cast<InstrumentType>(cmd.iVal);
                     voices_[i].setInstrument(t);
-                    temple_.pillarsMut()[i].instrument = t;
                 }
                 break;
             case Command::Type::SetInstrumentOne: {
@@ -242,19 +298,22 @@ void AudioEngine::drainCommands() {
                 if (idx >= 0 && idx < static_cast<int>(voices_.size())) {
                     auto t = static_cast<InstrumentType>(static_cast<int>(cmd.fVal));
                     voices_[idx].setInstrument(t);
-                    temple_.pillarsMut()[idx].instrument = t;
                 }
                 break;
             }
             case Command::Type::SetListener:
-                listener_ = cmd.pose;
+                listenerTarget_ = cmd.pose;
+                moveRemaining_ = isRealtimeRunning() ? sampleRate_ / 45 : 0;
+                if (!moveRemaining_) listener_ = listenerTarget_;
                 break;
             case Command::Type::SetVoiceParams:
-                voiceParams_ = cmd.vParams;
-                for (auto& v : voices_) {
-                    v.setParams(voiceParams_);
-                    v.setFrequency(v.currentFrequency()); // refresh modal ratios
-                }
+                for (auto& v : voices_) v.setParams(cmd.vParams);
+                break;
+            case Command::Type::SetMicGain:
+                micResonator_.setGain(cmd.fVal);
+                break;
+            case Command::Type::SetMicTolerance:
+                micResonator_.setToleranceCents(cmd.fVal);
                 break;
             case Command::Type::SetAcousticsParams:
                 acoustics_.setParams(cmd.aParams);
@@ -263,6 +322,7 @@ void AudioEngine::drainCommands() {
                 sequencer_.setMode(static_cast<SequenceMode>(cmd.iVal), temple_, cmd.fVal);
                 break;
             case Command::Type::StartSeq:
+                scorePlaying_ = false;
                 sequencer_.start(audioTimeSec_);
                 break;
             case Command::Type::StopSeq:
@@ -277,6 +337,7 @@ void AudioEngine::setReferenceA4Hz(float a4Hz) {
     Command c;
     c.type = Command::Type::SetFreqAll;
     c.fVal = std::clamp(a4Hz, 380.0f, 480.0f);
+    tuning_.referenceA4Hz = c.fVal;
     pushCommand(c);
 }
 
@@ -284,6 +345,24 @@ void AudioEngine::setListenerPose(const ListenerPose& pose) {
     Command c;
     c.type = Command::Type::SetListener;
     c.pose = pose;
+    const auto& room = temple_.room();
+    auto& p = c.pose.pos;
+    const float x = .5f * room.lengthM - .22f, z = .5f * room.widthM - .22f;
+    p.x = std::clamp(p.x, -x, x);
+    p.z = std::clamp(p.z, -z, z);
+    p.y = std::clamp(p.y, .35f, room.heightM - .25f);
+    c.pose.yawRad = std::remainder(pose.yawRad, 6.283185307f);
+    if (temple_.presetId() == TemplePresetId::Belur42) {
+        for (const auto& col : temple_.pillars()) {
+            float dx = p.x - col.position.x, dz = p.z - col.position.z;
+            float d = std::hypot(dx, dz);
+            const float radius = 1.48f * col.baseRadiusM + .15f;
+            if (d >= radius) continue;
+            if (d < .0001f) { dx = 1.f; dz = 0.f; d = 1.f; }
+            p.x = std::clamp(col.position.x + dx * radius / d, -x, x);
+            p.z = std::clamp(col.position.z + dz * radius / d, -z, z);
+        }
+    }
     pushCommand(c);
 }
 
@@ -292,11 +371,16 @@ void AudioEngine::resetListenerToCenter4Pillars() {
 }
 
 ListenerPose AudioEngine::listenerPose() const {
+    if (isRealtimeRunning()) {
+        std::lock_guard lock(telemetryMutex_);
+        return telemetry_.listener;
+    }
     return listener_;
 }
 
 void AudioEngine::setGlobalInstrument(InstrumentType type) {
     Command c;
+    for (auto& p : temple_.pillarsMut()) p.instrument = type;
     c.type = Command::Type::SetInstrumentAll;
     c.iVal = static_cast<int>(type);
     pushCommand(c);
@@ -304,6 +388,9 @@ void AudioEngine::setGlobalInstrument(InstrumentType type) {
 
 void AudioEngine::setPillarInstrument(int pillarId, InstrumentType type) {
     Command c;
+    int index = temple_.findPillarIndexById(pillarId);
+    if (index < 0) return;
+    temple_.pillarsMut()[index].instrument = type;
     c.type = Command::Type::SetInstrumentOne;
     c.iVal = pillarId;
     c.fVal = static_cast<float>(static_cast<int>(type));
@@ -313,14 +400,14 @@ void AudioEngine::setPillarInstrument(int pillarId, InstrumentType type) {
 void AudioEngine::setVoiceParams(const VoiceParams& params) {
     Command c;
     c.type = Command::Type::SetVoiceParams;
-    c.vParams = params;
+    voiceParams_ = c.vParams = params;
     pushCommand(c);
 }
 
 void AudioEngine::setAcousticsParams(const AcousticsParams& params) {
     Command c;
     c.type = Command::Type::SetAcousticsParams;
-    c.aParams = params;
+    acousticsParams_ = c.aParams = params;
     pushCommand(c);
 }
 
@@ -345,12 +432,22 @@ void AudioEngine::strikeAllPillars(float velocity) {
 
 void AudioEngine::silenceAll() {
     Command c;
+    sequencerRunning_ = false;
+    synthVocalEnabled_.store(false);
+    waveField_.resize(voices_.size());
+    {
+        std::lock_guard lock(telemetryMutex_);
+        pendingPulses_.fill(0);
+        telemetry_.activeWavefronts.clear();
+    }
     c.type = Command::Type::SilenceAll;
     pushCommand(c);
 }
 
 void AudioEngine::setSequenceMode(SequenceMode mode, float staggerSec) {
     Command c;
+    sequenceMode_ = mode;
+    if (mode == SequenceMode::Manual) sequencerRunning_ = false;
     c.type = Command::Type::SetSeqMode;
     c.iVal = static_cast<int>(mode);
     c.fVal = staggerSec;
@@ -359,12 +456,14 @@ void AudioEngine::setSequenceMode(SequenceMode mode, float staggerSec) {
 
 void AudioEngine::startSequencer() {
     Command c;
+    sequencerRunning_ = sequenceMode_ != SequenceMode::Manual;
     c.type = Command::Type::StartSeq;
     pushCommand(c);
 }
 
 void AudioEngine::stopSequencer() {
     Command c;
+    sequencerRunning_ = false;
     c.type = Command::Type::StopSeq;
     pushCommand(c);
 }
@@ -373,6 +472,8 @@ void AudioEngine::recordWavefront(const Vec3& origin, float freqHz, float amp, i
     // Try-lock only (never block real-time audio thread)
     std::unique_lock<std::mutex> lock(telemetryMutex_, std::try_to_lock);
     if (!lock.owns_lock()) return;
+    int idx = temple_.findPillarIndexById(pillarId);
+    if (idx >= 0 && idx < kMaxPillars) pendingPulses_[idx] += amp;
     telemetry_.activeWavefronts.push_back({origin, audioTimeSec_, freqHz, amp, pillarId});
     if (telemetry_.activeWavefronts.size() > 64) {
         telemetry_.activeWavefronts.erase(telemetry_.activeWavefronts.begin());
@@ -381,6 +482,7 @@ void AudioEngine::recordWavefront(const Vec3& origin, float freqHz, float amp, i
 
 void AudioEngine::processRealtimeBlock(const float* micIn, float* stereoOut, uint32_t frameCount) {
     renderFramesInternal(micIn, stereoOut, frameCount);
+    recorder_.capture(stereoOut, frameCount);
 }
 
 void AudioEngine::renderFramesInternal(const float* micIn, float* stereoOut, uint32_t frameCount) {
@@ -392,27 +494,50 @@ void AudioEngine::renderFramesInternal(const float* micIn, float* stereoOut, uin
     const bool useSynthVocal = synthVocalEnabled_.load(std::memory_order_relaxed);
     const float synthBaseHz = synthVocalFreqHz_.load(std::memory_order_relaxed);
     const bool synthSweep = synthVocalSweep_.load(std::memory_order_relaxed);
+    const bool resonate = resonate_.load();
     const float voiceWet = micVoiceWetMix_.load(std::memory_order_relaxed);
 
+    bool vocalOn = useSynthVocal || (micIn && micEnabled_.load());
+    if (vocalOn != wasVocal_) {
+        micResonator_.reset();
+        micResult_.voiced = false;
+        micResult_.detectedHz = micResult_.rmsLevel = 0;
+        micResult_.excitedPillarIndices.clear();
+        wasVocal_ = vocalOn;
+    }
+    if (useSynthVocal && synthSweep && !wasSweeping_) sweepStart_ = audioTimeSec_;
+    wasSweeping_ = useSynthVocal && synthSweep;
     float peakL = 0.0f;
     float peakR = 0.0f;
 
     for (uint32_t n = 0; n < frameCount; ++n) {
+        if (scorePlaying_) {
+            while (nextHit_ < score_.hits.size() && score_.hits[nextHit_].frame == scoreFrame_) {
+                const auto& hit = score_.hits[nextHit_++];
+                strikeNow(hit.index, hit.velocity);
+            }
+            if (++scoreFrame_ >= static_cast<uint32_t>(score_.durationSec * sampleRate_))
+                scorePlaying_ = false;
+        }
         // Advance sequencer at sample-accurate clock
         if (sequencer_.isRunning()) {
             sequencer_.update(
                 audioTimeSec_,
                 temple_,
-                [this, &pillars](int idx, float vel) {
-                    if (idx >= 0 && idx < static_cast<int>(voices_.size())) {
-                        voices_[idx].strike(vel);
-                        waveField_.triggerPulse(idx, vel);
-                        recordWavefront(pillars[idx].position, currentPillarFreqs_[idx], vel, pillars[idx].id);
-                    }
-                },
+                [this](int idx, float vel) { strikeNow(idx, vel); },
                 [this](const Vec3& newPos) {
                     listener_.pos = newPos;
                 });
+        }
+
+        if (moveRemaining_) {
+            float a = 1.f / moveRemaining_--;
+            auto& p = listener_.pos;
+            p.x += (listenerTarget_.pos.x - p.x) * a;
+            p.y += (listenerTarget_.pos.y - p.y) * a;
+            p.z += (listenerTarget_.pos.z - p.z) * a;
+            listener_.yawRad += std::remainder(listenerTarget_.yawRad - listener_.yawRad, 6.283185307f) * a;
+            if (!moveRemaining_) listener_ = listenerTarget_;
         }
 
         // 1. Live Microphone or Synthetic Vocal Chant input
@@ -424,15 +549,15 @@ void AudioEngine::renderFramesInternal(const float* micIn, float* stereoOut, uin
             float f = synthBaseHz;
             if (synthSweep) {
                 // Slow 10s glissando across Belur pillar range (70 Hz .. 230 Hz)
-                float phase = static_cast<float>(std::fmod(audioTimeSec_, 10.0) / 10.0);
+                float phase = static_cast<float>(std::fmod(audioTimeSec_ - sweepStart_, 10.0) / 10.0);
                 f = 70.0f + phase * 160.0f;
             }
             vocalSample += micResonator_.generateSyntheticVocalSample(f);
         }
 
-        if (std::abs(vocalSample) > 1e-6f || micEnabled_.load(std::memory_order_relaxed)) {
+        if (vocalOn) {
             micResonator_.pushSample(vocalSample, currentPillarFreqs_, micResult_);
-            if (micResult_.voiced) {
+            if (resonate && micResult_.voiced) {
                 for (int idx : micResult_.excitedPillarIndices) {
                     if (idx >= 0 && idx < static_cast<int>(voices_.size())) {
                         voices_[idx].exciteSympathetic(micResult_.pillarExcitationEnergy[idx],
@@ -447,21 +572,31 @@ void AudioEngine::renderFramesInternal(const float* micIn, float* stereoOut, uin
         float sendL = 0.0f, sendR = 0.0f;
 
         for (size_t i = 0; i < numPillars; ++i) {
-            float s = voices_[i].processSample();
-            if (std::abs(s) > 1e-7f || voices_[i].isActive()) {
-                acoustics_.feedSourceSample(i, s, pillars[i].position, listener_,
-                                            dirL, dirR, sendL, sendR);
-            }
+            // A stopped oscillator still has up to 400 ms in flight.
+            const bool active = voices_[i].isActive();
+            if (!active && !propagationTail_[i]) continue;
+            float s = active ? voices_[i].processSample() : 0.f;
+            if (active) propagationTail_[i] = sampleRate_ * 2 / 5 + 64;
+            else --propagationTail_[i];
+            Vec3 source = pillars[i].position;
+            source.y += 1.6f;
+            acoustics_.feedSourceSample(i, s, source, listener_, dirL, dirR, sendL, sendR);
         }
 
         // 3. Inject singer's voice into 3D temple acoustics from listener's chosen location
-        if (std::abs(vocalSample) > 1e-6f) {
+        // Clock through zero crossings and flush the propagation line after input ends.
+        if (vocalOn) voiceTail_ = sampleRate_ / 2;
+        if (voiceTail_ > 0) {
+            --voiceTail_;
             Vec3 mouthPos{listener_.pos.x + 0.25f * std::cos(listener_.yawRad),
                           listener_.pos.y - 0.1f,
                           listener_.pos.z + 0.25f * std::sin(listener_.yawRad)};
             float vDirL = 0.0f, vDirR = 0.0f, vSendL = 0.0f, vSendR = 0.0f;
+            // Own voice is already audible through bone conduction. At full mix,
+            // return only the reflections, without a delayed second dry voice.
+            vocalSample *= micResonator_.gain();
             acoustics_.feedSourceSample(numPillars, vocalSample, mouthPos, listener_,
-                                        vDirL, vDirR, vSendL, vSendR);
+                                        vDirL, vDirR, vSendL, vSendR, 0.f);
             dirL += vocalSample * (1.0f - voiceWet) * 0.45f + vDirL * voiceWet;
             dirR += vocalSample * (1.0f - voiceWet) * 0.45f + vDirR * voiceWet;
             sendL += vSendL * voiceWet * 1.25f;
@@ -491,6 +626,10 @@ void AudioEngine::renderFramesInternal(const float* micIn, float* stereoOut, uin
     // Publish non-blocking telemetry snapshot for 60 FPS UI / renderer
     std::unique_lock<std::mutex> lock(telemetryMutex_, std::try_to_lock);
     if (lock.owns_lock()) {
+        for (size_t i = 0; i < fftInput_.size(); ++i)
+            publishedFft_[i] = fftInput_[(fftWritePos_ + i) % fftInput_.size()];
+        telemetry_.scoreSeconds = static_cast<float>(scoreFrame_) / sampleRate_;
+        telemetry_.scorePlaying = scorePlaying_;
         telemetry_.audioTimeSec = audioTimeSec_;
         telemetry_.masterPeakL = peakL;
         telemetry_.masterPeakR = peakR;
@@ -521,6 +660,12 @@ void AudioEngine::updateVisualWaves(float dtSec) {
     std::vector<float> freqs;
     {
         std::lock_guard<std::mutex> lock(telemetryMutex_);
+        for (size_t i = 0; i < pendingPulses_.size(); ++i) {
+            if (pendingPulses_[i] > 0) {
+                waveField_.triggerPulse(static_cast<int>(i), pendingPulses_[i]);
+                pendingPulses_[i] = 0;
+            }
+        }
         envs = telemetry_.pillarEnvelopes;
         freqs = telemetry_.pillarFreqsHz;
     }
@@ -533,12 +678,16 @@ TelemetrySnapshot AudioEngine::snapshotTelemetry() {
     std::vector<std::complex<float>> buf(fftInput_.size());
     for (size_t i = 0; i < fftInput_.size(); ++i) {
         float w = 0.5f * (1.0f - std::cos(2.0f * kPi * static_cast<float>(i) / static_cast<float>(fftInput_.size() - 1)));
-        buf[i] = std::complex<float>(fftInput_[(fftWritePos_ + i) % fftInput_.size()] * w, 0.0f);
+        buf[i] = std::complex<float>(publishedFft_[i] * w, 0.0f);
     }
     fftRadix2(buf);
     for (size_t i = 0; i < telemetry_.spectrumBins.size(); ++i) {
         float mag = std::abs(buf[i]) / static_cast<float>(fftInput_.size() / 2);
         telemetry_.spectrumBins[i] = 0.7f * telemetry_.spectrumBins[i] + 0.3f * mag;
+    }
+    if (!isRealtimeRunning()) {
+        telemetry_.listener = listener_;
+        telemetry_.pillarFreqsHz = currentPillarFreqs_;
     }
     return telemetry_;
 }

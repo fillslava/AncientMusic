@@ -87,6 +87,7 @@ target_link_libraries(imgui_lib PUBLIC glfw)
 add_library(temple_core STATIC
     src/core/TempleModel.cpp
     src/core/Sequencer.cpp
+    src/core/Score.cpp
     src/dsp/PillarVoice.cpp
     src/dsp/TempleAcoustics3D.cpp
     src/dsp/MicResonator.cpp
@@ -111,6 +112,7 @@ endif()
 add_executable(temple_app
     src/render/TempleRenderer.cpp
     src/app/UiPanels.cpp
+    src/app/Performance.cpp
     src/app/main_app.cpp
 )
 target_link_libraries(temple_app PRIVATE
@@ -141,9 +143,17 @@ target_link_libraries(temple_tests PRIVATE
     temple_core
 )
 
-# Copy data/ into build output directory so executables find presets anywhere
-add_custom_command(TARGET temple_core POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_CURRENT_SOURCE_DIR}/data
-        $<TARGET_FILE_DIR:temple_core>/data
-)
+# Track edited scores even when no C++ source changed.
+foreach(datafile IN ITEMS belur-42-pillars.json temples.json river-of-steps.json first-phrase.json)
+    configure_file(data/${datafile} data/${datafile} COPYONLY)
+endforeach()
+
+enable_testing()
+add_test(NAME temple_core_checks COMMAND temple_tests)
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME temple_mcp_checks COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mcp.py -v)
+    set_tests_properties(temple_mcp_checks PROPERTIES
+        ENVIRONMENT "TEMPLE_MCP_EXE=$<TARGET_FILE:temple_mcp>")
+endif()

@@ -35,6 +35,8 @@ float TempleAcoustics3D::BiquadNotch::process(float x) {
 
 void TempleAcoustics3D::configure(const RoomGeometry& room, size_t maxSources, float sampleRate) {
     room_ = room;
+    started_ = false;
+    roomMix_ = params_.roomEnabled ? 1.f : 0.f;
     sampleRate_ = std::max(8000.0f, sampleRate);
     params_.enableBraggChirp = room.enableBraggChirp;
     params_.enableHelmholtz = room.enableHelmholtzJars;
@@ -85,6 +87,7 @@ void TempleAcoustics3D::configure(const RoomGeometry& room, size_t maxSources, f
 
 void TempleAcoustics3D::setParams(const AcousticsParams& p) {
     params_ = p;
+    if (!started_) roomMix_ = p.roomEnabled ? 1.f : 0.f;
     updateFdnCoefficients();
 }
 
@@ -103,6 +106,10 @@ void TempleAcoustics3D::updateFdnCoefficients() {
 }
 
 void TempleAcoustics3D::reset() {
+    started_ = false;
+    roomMix_ = params_.roomEnabled ? 1.f : 0.f;
+    for (auto& f : helmholtzL_) f.z1 = f.z2 = 0.0f;
+    for (auto& f : helmholtzR_) f.z1 = f.z2 = 0.0f;
     for (auto& sl : sourceLines_) {
         std::fill(sl.buf.begin(), sl.buf.end(), 0.0f);
         sl.writePos = 0;
@@ -136,7 +143,8 @@ void TempleAcoustics3D::feedSourceSample(size_t sourceIdx,
                                          float& outDirectL,
                                          float& outDirectR,
                                          float& outReverbSendL,
-                                         float& outReverbSendR) {
+                                         float& outReverbSendR,
+                                         float directGain) {
     if (sourceIdx >= sourceLines_.size()) return;
     auto& sl = sourceLines_[sourceIdx];
 
@@ -145,7 +153,8 @@ void TempleAcoustics3D::feedSourceSample(size_t sourceIdx,
 
     // Vector from listener to source
     float dx = sourcePos.x - listener.pos.x;
-    float dy = (sourcePos.y + 1.6f) - listener.pos.y; // Mid-shaft emission point
+    // Callers supply the actual emission height, including for impulse tests and voice.
+    float dy = sourcePos.y - listener.pos.y;
     float dz = sourcePos.z - listener.pos.z;
     float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
     float clampedDist = std::max(0.35f, dist);
@@ -170,6 +179,11 @@ void TempleAcoustics3D::feedSourceSample(size_t sourceIdx,
     // Subtle contralateral head-shadow 1-pole lowpass
     float shadowL = (pan > 0.0f) ? (0.45f + 0.55f * (1.0f - pan)) : 1.0f;
     float shadowR = (pan < 0.0f) ? (0.45f + 0.55f * (1.0f + pan)) : 1.0f;
+    // A source behind the listener loses treble at both ears.
+    const float rear = std::max(0.f, -(dx*cosY + dz*sinY) / clampedDist);
+    const float air = 1.f / (1.f + .015f * clampedDist + .52f * rear);
+    shadowL *= air;
+    shadowR *= air;
     sl.lpL += shadowL * (sL - sl.lpL);
     sl.lpR += shadowR * (sR - sl.lpR);
 
@@ -197,17 +211,20 @@ void TempleAcoustics3D::feedSourceSample(size_t sourceIdx,
         };
 
         // 4 stone walls
-        addImage( 2.0f * halfL - sourcePos.x, sourcePos.y + 1.6f, sourcePos.z, wallRefl);
-        addImage(-2.0f * halfL - sourcePos.x, sourcePos.y + 1.6f, sourcePos.z, wallRefl);
-        addImage(sourcePos.x, sourcePos.y + 1.6f,  2.0f * halfW - sourcePos.z, wallRefl);
-        addImage(sourcePos.x, sourcePos.y + 1.6f, -2.0f * halfW - sourcePos.z, wallRefl);
+        addImage( 2.0f * halfL - sourcePos.x, sourcePos.y, sourcePos.z, wallRefl);
+        addImage(-2.0f * halfL - sourcePos.x, sourcePos.y, sourcePos.z, wallRefl);
+        addImage(sourcePos.x, sourcePos.y,  2.0f * halfW - sourcePos.z, wallRefl);
+        addImage(sourcePos.x, sourcePos.y, -2.0f * halfW - sourcePos.z, wallRefl);
         // Stone floor bounce
-        addImage(sourcePos.x, -(sourcePos.y + 1.6f), sourcePos.z, 0.55f);
+        addImage(sourcePos.x, -sourcePos.y, sourcePos.z, 0.55f);
+
+        if (!room_.openAir)
+            addImage(sourcePos.x, 2.f * room_.heightM - sourcePos.y, sourcePos.z, .63f);
 
         // Overhead central lotus dome focused reflection (true two-leg path: source -> dome -> listener)
         if (room_.hasDome && params_.domeFocusGain > 1e-4f) {
             float dSrcDome = std::sqrt((sourcePos.x - room_.domeCenter.x) * (sourcePos.x - room_.domeCenter.x) +
-                                       ((sourcePos.y + 1.6f) - room_.domeCenter.y) * ((sourcePos.y + 1.6f) - room_.domeCenter.y) +
+                                       (sourcePos.y - room_.domeCenter.y) * (sourcePos.y - room_.domeCenter.y) +
                                        (sourcePos.z - room_.domeCenter.z) * (sourcePos.z - room_.domeCenter.z));
             float dDomeLis = std::sqrt((listener.pos.x - room_.domeCenter.x) * (listener.pos.x - room_.domeCenter.x) +
                                        (listener.pos.y - room_.domeCenter.y) * (listener.pos.y - room_.domeCenter.y) +
@@ -223,12 +240,13 @@ void TempleAcoustics3D::feedSourceSample(size_t sourceIdx,
         }
     }
 
-    outDirectL += dirL + earlyL * params_.earlyGain;
-    outDirectR += dirR + earlyR * params_.earlyGain;
+    outDirectL += directGain * dirL + earlyL * params_.earlyGain * roomMix_;
+    outDirectR += directGain * dirR + earlyR * params_.earlyGain * roomMix_;
 
-    // Feed late stone FDN reverb
-    outReverbSendL += (dirL * 0.65f + earlyL * 0.55f);
-    outReverbSendR += (dirR * 0.65f + earlyR * 0.55f);
+    // Diffuse energy drops more slowly with distance than the direct path.
+    float spread = 1.f + .045f * std::min(clampedDist, 16.f);
+    outReverbSendL += (dirL * spread * 0.65f + earlyL * 0.55f);
+    outReverbSendR += (dirR * spread * 0.65f + earlyR * 0.55f);
 
     sl.writePos = (sl.writePos + 1) % sl.buf.size();
 }
@@ -298,8 +316,11 @@ void TempleAcoustics3D::processLateField(float sendL, float sendR, float& outWet
         }
     }
 
-    outWetL = wetL * params_.reverbWet;
-    outWetR = wetR * params_.reverbWet;
+    outWetL = wetL * params_.reverbWet * roomMix_;
+    outWetR = wetR * params_.reverbWet * roomMix_;
+    // Crossfade the return over 20 ms while the hall continues to ring.
+    started_ = true;
+    roomMix_ = std::clamp(roomMix_ + (params_.roomEnabled ? 50.f : -50.f) / sampleRate_, 0.f, 1.f);
 }
 
 } // namespace temple

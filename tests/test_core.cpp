@@ -2,6 +2,8 @@
 #include "dsp/WavWriter.h"
 
 #include <cmath>
+#include <fstream>
+#include <nlohmann/json.hpp>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -87,10 +89,10 @@ int main() {
           "432 Hz tuning shifts A2 from 110.0 Hz to 108.0 Hz (-31.77 cents)");
     engine.setReferenceA4Hz(440.0f);
 
-    // 4. All 6 swappable pillar instrument models produce clean stereo audio
-    const InstrumentType allInst[6] = {
+    // 4. All 7 swappable pillar instrument models produce clean stereo audio
+    const InstrumentType allInst[] = {
         InstrumentType::ModalBell, InstrumentType::BansuriFlute, InstrumentType::PipeOrgan,
-        InstrumentType::RubbedStone, InstrumentType::ProfileWavetable, InstrumentType::BreathDrone
+        InstrumentType::RubbedStone, InstrumentType::ProfileWavetable, InstrumentType::BreathDrone, InstrumentType::GlassMallet
     };
     for (InstrumentType inst : allInst) {
         engine.silenceAll();
@@ -125,8 +127,44 @@ int main() {
         check(fNear > 0 && fFar > fNear + 1000,
               "3D speed-of-sound propagation delay verified (near frame=" + std::to_string(fNear) +
               ", far frame=" + std::to_string(fFar) + ")");
+        check(std::abs(fNear - 48000*2.0/343) < 1.1 && std::abs(fFar - 48000*12.0/343) < 1.1,
+              "Impulse height is absolute, within one frame of the physical path");
         check(mNear.estimatedRT60 > 0.5f, "Belur stone hall impulse response has realistic RT60 (" +
               std::to_string(mNear.estimatedRT60) + " s)");
+    }
+
+    {
+        AudioEngine voice;
+        voice.initialize(TemplePresetId::Belur42, "data");
+        voice.setMicEnabled(true); // Offline test input, no OS capture.
+        voice.setVoiceResonance(false);
+        std::vector<float> mic(48000), stereo(96000);
+        for (size_t n=0;n<9600;++n) mic[n] = .15f*std::sin(float(n)*6.2831853f*180/48000);
+        auto listen = [&](bool hall, float wet, float gain, float offset) {
+            voice.silenceAll();
+            voice.setListenerPose({{offset,1.6f,0},0});
+            voice.setMicGain(gain);
+            voice.setMicVoiceWetMix(wet);
+            auto settings=voice.acousticsParams();
+            settings.roomEnabled=hall;
+            voice.setAcousticsParams(settings);
+            voice.processRealtimeBlock(mic.data(),stereo.data(),48000);
+            double tail=0;
+            for(size_t i=28800;i<stereo.size();++i) tail+=stereo[i]*stereo[i];
+            return tail;
+        };
+        check(listen(false,0,1,0)==0 && std::abs(stereo[160])>.001f,"Dry microphone monitor");
+        auto dry=stereo;
+        listen(false,0,.5f,0);
+        check(std::abs(stereo[160]/dry[160]-.5f)<.005f,"Gain affects monitored voice");
+        check(listen(false,1,1,0)==0 && stereo[160]==0,"Room-only monitor suppresses dry voice");
+        check(listen(true,1,1,0)>.0001 && stereo[160]==0,"Reflected mic audible after singing stops");
+        auto centre=stereo;
+        check(listen(true,1,1,9)>.0001 && centre!=stereo,"Singing near a wall changes room response");
+        voice.setListenerPose({{99,1.6f,-99},0});
+        check(voice.listenerPose().pos.x<12 && voice.listenerPose().pos.z>-12,"Stay inside the room");
+        voice.setListenerPose({{2.4f,1.6f,2.4f},0});
+        check(voice.listenerPose().pos.x>2.9f,"Cannot enter a central pillar");
     }
 
     // 6. Sympathetic vocal resonance (C3=130.81 Hz @ 440, and A2=108.0 Hz @ 432)
@@ -166,6 +204,62 @@ int main() {
         float maxW = 0.0f;
         for (float v : amp) maxW = std::max(maxW, std::abs(v));
         check(maxW > 0.05f, "VerticalWaveField propagates non-zero vertical sound wave along pillar shaft");
+    }
+
+    {
+        engine.silenceAll();
+        engine.setSyntheticVocal(true, 73.42f);
+        std::vector<float> audio;
+        engine.renderOffline(0.5f, audio);
+        check(std::abs(engine.snapshotTelemetry().detectedMicHz - 73.42f) < 1.0f, "YIN tracks low D2");
+        engine.setSyntheticVocal(false);
+        engine.renderOffline(0.1f, audio);
+        auto end = engine.snapshotTelemetry();
+        check(!end.micVoiced && end.sympatheticallyExcitedPillars.empty(), "Disabling chant clears mic display");
+        engine.setSequenceMode(SequenceMode::AllTogether);
+        engine.startSequencer();
+        engine.silenceAll();
+        engine.renderOffline(.1f, audio);
+        check(!engine.sequencerRunning() && std::all_of(audio.begin(), audio.end(), [](float s) { return s == 0; }),
+              "Silence stops the sequencer and clears the room");
+    }
+    {
+        std::ifstream file(engine.dataDir() / "river-of-steps.json");
+        auto example = Score::parse(nlohmann::json::parse(file), engine.temple(), 48000);
+        engine.loadScore(example, false);
+        std::vector<float> audio;
+        engine.renderOffline(0.1f, audio);
+        check(!example.hits.empty() && engine.temple().findPillarById(41)->instrument == InstrumentType::GlassMallet &&
+              std::all_of(audio.begin(), audio.end(), [](float s) { return s == 0; }),
+              "Load sounds maps the example without playing it");
+        nlohmann::json args = {
+            {"bpm",120}, {"duration_sec",1.0}, {"voices", {{"glass_mallet", {39,41}}}},
+            {"events", {{1,39,0.5}, {0.5,41,0.6}, {0.5,39,0.4}}}
+        };
+        auto score = Score::parse(args, engine.temple(), 48000);
+        check(score.hits.size() == 3 && score.hits[0].frame == 12000 && score.hits[1].frame == 12000 &&
+              score.hits[2].frame == 24000, "Fractional beats, chords and unsorted score events");
+        engine.loadScore(score, true);
+        engine.renderOffline(1, audio);
+        check(std::all_of(audio.begin(), audio.begin()+24000, [](float s) { return s == 0; }) &&
+              !engine.snapshotTelemetry().scorePlaying && engine.snapshotTelemetry().activeWavefronts.size() == 3,
+              "Score respects a leading rest, plays all three strikes and finishes");
+        engine.loadScore(score, true);
+        engine.recorder().start(48000);
+        std::vector<float> block(2*375);
+        for (int i = 0; i < 128; ++i) engine.processRealtimeBlock(nullptr, block.data(), 375);
+        auto take = engine.recorder().finish();
+        check(take == audio && !engine.recorder().recording(), "Recorded live callback matches offline score across block sizes");
+        TakeRecorder small;
+        small.start(1);
+        small.capture(block.data(), 375);
+        check(small.full() && small.finish().size() == 360, "Recorder caps length at three minutes");
+        auto& waves = engine.waveField();
+        float untouched = 0;
+        for (int col = 0; col < kWaveHistoryFrames; ++col)
+            for (int y = 0; y < kVerticalTiers; ++y)
+                untouched += std::abs(waves.historySample(y, col, 0));
+        check(untouched == 0, "Untouched pillar has independent zero wave history");
     }
 
     // 8. El Castillo 91-step Bragg chirp preset

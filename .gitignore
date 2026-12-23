@@ -19,3 +19,4 @@ renders/
 .DS_Store
 Thumbs.db
 imgui.ini
+__pycache__/

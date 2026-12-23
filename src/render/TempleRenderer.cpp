@@ -19,6 +19,7 @@ constexpr float kPi = 3.14159265358979323846f;
 }
 
 glm::vec3 CameraState::position() const {
+    if (walking) return {ears.pos.x, ears.pos.y, ears.pos.z};
     float cp = std::cos(pitch);
     return target + glm::vec3(distance * cp * std::cos(yaw),
                               distance * std::sin(pitch),
@@ -26,11 +27,16 @@ glm::vec3 CameraState::position() const {
 }
 
 glm::mat4 CameraState::viewMatrix() const {
+    if (walking) {
+        glm::vec3 forward(std::cos(ears.yawRad)*std::cos(tilt), std::sin(tilt),
+                          std::sin(ears.yawRad)*std::cos(tilt));
+        return glm::lookAt(position(), position() + forward, glm::vec3(0,1,0));
+    }
     return glm::lookAt(position(), target, glm::vec3(0.0f, 1.0f, 0.0f));
 }
 
 glm::mat4 CameraState::projMatrix(float aspect) const {
-    return glm::perspective(glm::radians(fovDeg), std::max(0.1f, aspect), 0.1f, 200.0f);
+    return glm::perspective(glm::radians(walking ? 74.f : fovDeg), std::max(0.1f, aspect), 0.1f, 200.0f);
 }
 
 TempleRenderer::~TempleRenderer() {
@@ -65,6 +71,8 @@ unsigned int TempleRenderer::compileProgram(const char* vsSrc, const char* fsSrc
         char log[1024];
         glx::glGetProgramInfoLog(prog, sizeof(log), nullptr, log);
         std::cerr << "[Program link error] " << log << "\n";
+        glx::glDeleteProgram(prog);
+        prog = 0;
     }
     glx::glDeleteShader(vs);
     glx::glDeleteShader(fs);
@@ -77,6 +85,7 @@ bool TempleRenderer::initialize() {
         return false;
     }
 
+    hallProg_ = compileProgram(shaders::kHallVert, shaders::kHallFrag);
     pillarProg_ = compileProgram(shaders::kPillarVert, shaders::kPillarFrag);
     basicProg_ = compileProgram(shaders::kBasicVert, shaders::kBasicFrag);
 
@@ -93,7 +102,7 @@ bool TempleRenderer::initialize() {
 
     ringLineMesh_ = buildUnitRingLine(64);
     ribbonMesh_ = buildVerticalRibbonMesh();
-    return pillarProg_ != 0 && basicProg_ != 0;
+    return hallProg_ != 0 && pillarProg_ != 0 && basicProg_ != 0;
 }
 
 void TempleRenderer::destroyMeshes() {
@@ -120,70 +129,77 @@ void TempleRenderer::shutdown() {
     freeMesh(ringLineMesh_);
     freeMesh(ribbonMesh_);
     if (waveTex_) { glDeleteTextures(1, &waveTex_); waveTex_ = 0; }
+    if (hallProg_) { glx::glDeleteProgram(hallProg_); hallProg_ = 0; }
     if (pillarProg_) { glx::glDeleteProgram(pillarProg_); pillarProg_ = 0; }
     if (basicProg_) { glx::glDeleteProgram(basicProg_); basicProg_ = 0; }
 }
 
-TempleRenderer::MeshGpu TempleRenderer::buildPillarMesh(const PillarSpec& spec) {
-    // Extrude 3D pillar mesh using its architectural symmetry fold & 64-tier vertical profile
-    const int radialSegs = (spec.symmetryFold >= 64) ? 64 :
-                           (spec.symmetryFold >= 16) ? 32 :
-                           (spec.symmetryFold == 8)  ? 16 :
-                           (spec.symmetryFold == 4)  ? 8  : 24;
-    const int rings = kVerticalTiers;
-
+TempleRenderer::MeshGpu TempleRenderer::buildPillarMesh(const PillarSpec& spec, bool belur) {
+    // A profile independent of the 64 audio tiers lets thin fillets cast crisp highlights.
+    struct Course { float h, r; int sides; };
+    std::vector<Course> profile;
+    const bool central = spec.ring == 4;
+    int shaft = central ? 0 : (spec.symmetryFold >= 16 ? -16 : spec.symmetryFold);
+    if (belur) {
+        profile = {{0,1.46f,4},{.028f,1.46f,4},{.035f,1.38f,4},{.045f,1.38f,4},
+            {.051f,1.23f,4},{.066f,1.31f,4},{.074f,1.31f,4},{.083f,1.14f,4},
+            {.095f,1.14f,4},{.106f,1.04f,4},{.22f,1.04f,4},{.228f,1.14f,4},
+            {.239f,1.14f,4},{.25f,1.24f,8},{.26f,1.24f,8},{.269f,1.15f,8},
+            {.279f,1.2f,8},{.289f,1.2f,8},{.30f,1.03f,0},{.305f,1.03f,0},
+            {.31f,1.14f,0},{.323f,1.16f,0},{.332f,1.09f,0},{.341f,.99f,0},
+            {.347f,1.07f,0},{.356f,1.07f,0},{.362f,.96f,shaft}};
+        auto fillets = [&](float h, int n, float r) {
+            for (int j=0; j<n; ++j, h+=.013f) {
+                profile.push_back({h,r,0});
+                profile.push_back({h+.003f,r+.105f,0});
+                profile.push_back({h+.009f,r+.105f,0});
+                profile.push_back({h+.012f,r,0});
+            }
+        };
+        // Turned mirror bands, recessed neck, bell capital, petal corbel and square abacus.
+        for(int i=1;i<=12;++i) {
+            float u = i/12.f;
+            profile.push_back({.362f+.175f*u, .96f-.15f*u-.04f*std::sin(kPi*u),shaft});
+        }
+        fillets(.541f,3,.85f);
+        profile.insert(profile.end(), {{.586f,.84f,shaft},{.652f,.79f,shaft},{.659f,.87f,0}});
+        fillets(.665f,central ? 6 : 4,.86f);
+        profile.insert(profile.end(), {{.748f,.82f,0},{.764f,.76f,0},{.783f,.76f,0},
+            {.791f,.83f,0},{.798f,.98f,0},{.808f,1.13f,0},{.823f,1.26f,0},
+            {.837f,1.31f,0},{.851f,1.31f,0},{.857f,1.18f,0},{.862f,1.33f,0},
+            {.874f,1.33f,0},{.88f,1.13f,0},{.892f,1.12f,-16},{.927f,1.51f,-16},
+            {.936f,1.54f,8},{.942f,1.54f,8},{.95f,1.36f,4},{.972f,1.64f,4},
+            {.986f,1.64f,4},{.99f,1.74f,4},{1.f,1.74f,4},{1.f,0.f,4}});
+    } else {
+        for(int i=0;i<kVerticalTiers;++i)
+            profile.push_back({float(i)/(kVerticalTiers-1), spec.profileRadius[i]/spec.baseRadiusM, shaft});
+        profile.push_back({1.f,0.f,shaft});
+    }
     struct Vert { float px, py, pz, nx, ny, nz, hNorm; };
     std::vector<Vert> verts;
     std::vector<unsigned int> indices;
-    verts.reserve(static_cast<size_t>(rings + 1) * (radialSegs + 1) + 1);
-
-    for (int y = 0; y < rings; ++y) {
-        float hNorm = static_cast<float>(y) / static_cast<float>(rings - 1);
-        float py = hNorm * spec.heightM;
-        float baseR = spec.profileRadius[y];
-        // Differentiate the carved profile to light the shoulders and recesses.
-        int lo = std::max(y - 1, 0);
-        int hi = std::min(y + 1, rings - 1);
-        float slope = (spec.profileRadius[hi] - spec.profileRadius[lo]) * (rings - 1)
-                    / (spec.heightM * (hi - lo));
-
-        for (int s = 0; s <= radialSegs; ++s) {
-            float ang = (static_cast<float>(s) / static_cast<float>(radialSegs)) * 2.0f * kPi;
-            // Apply fluting modulation based on cross-section symmetry
-            float flute = 1.0f;
-            if (spec.symmetryFold >= 16) {
-                flute = 1.0f + 0.08f * std::cos(ang * static_cast<float>(spec.symmetryFold));
-            } else if (spec.symmetryFold == 8) {
-                flute = 1.0f + 0.04f * std::cos(ang * 8.0f);
-            } else if (spec.symmetryFold == 4) {
-                flute = 1.0f + 0.09f * std::cos(ang * 4.0f);
-            }
-            float r = baseR * flute;
-            float cx = std::cos(ang);
-            float sz = std::sin(ang);
-            verts.push_back({r * cx, py, r * sz, cx, -slope * flute, sz, hNorm});
+    const int steps = belur ? 128 : 64;
+    auto point = [&](Course c, float a) {
+        float r = spec.baseRadiusM*c.r;
+        if (c.sides > 0) {
+            const float arc = 2*kPi/c.sides;
+            r /= std::cos(std::remainder(a,arc));
+        } else if (c.sides < 0) r *= .95f+.075f*std::cos(a*c.sides);
+        return glm::vec3(r*std::cos(a), spec.heightM*c.h, r*std::sin(a));
+    };
+    for(size_t j=1;j<profile.size();++j) {
+        const auto lower=profile[j-1], upper=profile[j];
+        unsigned int base=static_cast<unsigned int>(verts.size());
+        for(int i=0;i<=steps;++i) {
+            float a = i * (2*kPi/steps);
+            auto lo=point(lower,a), hi=point(upper,a);
+            auto tangent=point(lower,a+.001f)-point(lower,a-.001f);
+            glm::vec3 n=glm::normalize(glm::cross(hi-lo,tangent));
+            verts.push_back({lo.x,lo.y,lo.z,n.x,n.y,n.z,lower.h});
+            verts.push_back({hi.x,hi.y,hi.z,n.x,n.y,n.z,upper.h});
+            unsigned int k=base+2*i;
+            if (i<steps) indices.insert(indices.end(), {k,k+1,k+2,k+2,k+1,k+3});
         }
-    }
-
-    const int stride = radialSegs + 1;
-    for (int y = 0; y < rings - 1; ++y) {
-        for (int s = 0; s < radialSegs; ++s) {
-            unsigned int i0 = static_cast<unsigned int>(y * stride + s);
-            unsigned int i1 = i0 + 1;
-            unsigned int i2 = i0 + static_cast<unsigned int>(stride);
-            unsigned int i3 = i2 + 1;
-            indices.push_back(i0); indices.push_back(i2); indices.push_back(i1);
-            indices.push_back(i1); indices.push_back(i2); indices.push_back(i3);
-        }
-    }
-
-    // Close the capital with a separate flat normal and the same top-tier displacement.
-    const auto center = static_cast<unsigned int>(verts.size());
-    verts.push_back({0.0f, spec.heightM, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f});
-    for (int s = 0; s <= radialSegs; ++s) {
-        const auto& edge = verts[(rings - 1) * stride + s];
-        verts.push_back({edge.px, edge.py, edge.pz, 0.0f, 1.0f, 0.0f, 1.0f});
-        if (s > 0) indices.insert(indices.end(), {center, center + s + 1, center + s});
     }
 
     MeshGpu m;
@@ -322,7 +338,7 @@ void TempleRenderer::rebuildForTemple(const TempleModel& temple) {
     const auto& pillars = temple.pillars();
     pillarMeshes_.reserve(pillars.size());
     for (const auto& p : pillars) {
-        pillarMeshes_.push_back(buildPillarMesh(p));
+        pillarMeshes_.push_back(buildPillarMesh(p, temple.presetId() == TemplePresetId::Belur42));
     }
     float halfSpan = std::max(temple.room().lengthM, temple.room().widthM) * 0.55f;
     floorGridMesh_ = buildFloorGrid(std::clamp(halfSpan, 14.0f, 34.0f));
@@ -372,6 +388,19 @@ void TempleRenderer::render(int fbWidth,
 
     glm::mat4 ident(1.0f);
     glx::glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(ident));
+    if (temple.presetId() == TemplePresetId::Belur42) {
+        glx::glUseProgram(hallProg_);
+        glx::glUniformMatrix4fv(glx::glGetUniformLocation(hallProg_,"vp"),1,GL_FALSE,glm::value_ptr(vp));
+        glx::glUniform3f(glx::glGetUniformLocation(hallProg_,"eye"),camPos.x,camPos.y,camPos.z);
+        GLint base = glx::glGetUniformLocation(hallProg_,"columns[0]");
+        for (size_t i=0;i<numPillars && i<42;++i) {
+            const auto& p=temple.pillars()[i];
+            glx::glUniform3f(base+static_cast<GLint>(i),p.position.x,p.position.z,p.baseRadiusM);
+        }
+        glx::glBindVertexArray(floorGridMesh_.vao);
+        glDrawArrays(GL_TRIANGLES, 0, camera.walking ? 36 : 6);
+        glx::glUseProgram(basicProg_);
+    } else {
     glx::glBindVertexArray(floorGridMesh_.vao);
     glx::glUniform4f(locColor, 0.13f, 0.115f, 0.14f, 1.0f);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -388,8 +417,10 @@ void TempleRenderer::render(int fbWidth,
         glDrawArrays(GL_LINES, 0, domeMesh_.vertexCount);
     }
 
+    }
+
     // Listener / Singer avatar ring at chosen 3D temple position (default: center of 4 pillars)
-    {
+    if (!camera.walking) {
         glm::vec3 lp(telemetry.listener.pos.x, 0.05f, telemetry.listener.pos.z);
         glm::mat4 lm = glm::translate(glm::mat4(1.0f), lp) * glm::scale(glm::mat4(1.0f), glm::vec3(0.55f));
         glx::glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(lm));
@@ -426,7 +457,7 @@ void TempleRenderer::render(int fbWidth,
     glx::glUniform3f(glx::glGetUniformLocation(pillarProg_, "uCameraPos"), camPos.x, camPos.y, camPos.z);
     glx::glUniform1i(glx::glGetUniformLocation(pillarProg_, "uWaveTex"), 0);
     glx::glUniform1i(glx::glGetUniformLocation(pillarProg_, "uMaxPillars"), kMaxPillars);
-    glx::glUniform1f(glx::glGetUniformLocation(pillarProg_, "uWaveScale"), 0.24f);
+    glx::glUniform1f(glx::glGetUniformLocation(pillarProg_, "uWaveScale"), 0.025f);
 
     GLint locOrigin = glx::glGetUniformLocation(pillarProg_, "uPillarOrigin");
     GLint locIdx = glx::glGetUniformLocation(pillarProg_, "uPillarIndex");
@@ -461,7 +492,7 @@ void TempleRenderer::render(int fbWidth,
     }
 
     // 5. Render 3D Vertical Sound-Wave Signal-Strength Ribbon alongside the selected pillar
-    if (selectedPillarIdx >= 0 && selectedPillarIdx < static_cast<int>(pillars.size())) {
+    if (!camera.walking && selectedPillarIdx >= 0 && selectedPillarIdx < static_cast<int>(pillars.size())) {
         const auto& sp = pillars[selectedPillarIdx];
         const auto& amp = waveField.waveAmp(selectedPillarIdx);
         std::vector<float> ribbonPts(kVerticalTiers * 3);

@@ -10,6 +10,9 @@ namespace temple {
 constexpr int kVerticalTiers = 64;
 constexpr int kWaveHistoryFrames = 128;
 constexpr int kMaxPillars = 128;
+// Metres from the plaza origin, shared by the rendered stairs and chirp delays.
+constexpr int kStairCount = 91;
+constexpr float kStairFoot = 18.f, kStairRun = .262f*kStairCount, kStairRise = 24.f;
 constexpr float kSpeedOfSound = 343.0f;
 
 enum class InstrumentType : int {
@@ -81,7 +84,7 @@ inline const char* templePresetName(TemplePresetId id) {
 inline const char* templeDisplayName(TemplePresetId id) {
     switch (id) {
         case TemplePresetId::Belur42:     return "Chennakeshava Temple, Belur (42 Pillars)";
-        case TemplePresetId::Halebidu125: return "Hoysaleswara Temple, Halebidu (Twin Hall)";
+        case TemplePresetId::Halebidu125: return "Hoysaleswara Temple, Halebidu (125 Pillars)";
         case TemplePresetId::ElCastillo:  return "El Castillo, Chichen Itza (Bragg Chirp)";
         case TemplePresetId::Stonehenge:  return "Stonehenge (30m Sarsen Ring)";
         case TemplePresetId::Suleymaniye: return "Suleymaniye Mosque (Helmholtz Dome)";
@@ -155,6 +158,7 @@ struct RoomGeometry {
     float widthM = 24.0f;
     float heightM = 4.8f;
     bool hasDome = true;
+    bool mirrorDomeAcrossZ = false;
     float domeRadiusM = 1.5f;
     float domeDepthM = 1.8f;
     Vec3 domeCenter{0.0f, 4.8f, 0.0f};

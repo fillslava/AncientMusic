@@ -19,7 +19,7 @@ struct AcousticsParams {
 class TempleAcoustics3D {
 public:
     static constexpr int kFdnChannels = 8;
-    static constexpr int kBraggSteps = 91;
+    static constexpr int kBraggSteps = kStairCount;
 
     void configure(const RoomGeometry& room, size_t maxSources, float sampleRate);
     void setParams(const AcousticsParams& p);
@@ -41,7 +41,20 @@ public:
     void processLateField(float sendL, float sendR, float& outWetL, float& outWetR);
 
 private:
+    struct Echo {
+        float delay, left, right;
+    };
+    struct Path {
+        bool valid = false;
+        Vec3 source{}, ears{};
+        float yaw = 0;
+        float delayL, delayR, shadowL, shadowR, gainL, gainR, spread;
+        std::array<Echo,8> echoes; // four walls, floor, ceiling, two canopies
+        int count = 0;
+    };
+    void updatePath(Path& path, const Vec3& sourcePos, const ListenerPose& listener);
     struct SourceDelayLine {
+        Path path{};
         std::vector<float> buf;
         size_t writePos = 0;
         float lpL = 0.0f;
@@ -76,6 +89,8 @@ private:
     std::array<FdnLine, kFdnChannels> fdn_{};
 
     // El Castillo 91-step Bragg diffraction chirp line
+    void updateChirp(Vec3 listener);
+    Vec3 chirpListener_{};
     std::vector<float> braggBuf_;
     size_t braggWrite_ = 0;
     std::array<float, kBraggSteps> braggDelaysSamples_{};

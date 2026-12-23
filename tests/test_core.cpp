@@ -262,6 +262,37 @@ int main() {
         check(untouched == 0, "Untouched pillar has independent zero wave history");
     }
 
+    {
+        check(engine.loadTemplePreset(TemplePresetId::Halebidu125), "Loaded Halebidu");
+        const auto& hall=engine.temple();
+        check(hall.pillars().size()==125 && hall.room().mirrorDomeAcrossZ, "Twin canopy and 125 voices");
+        bool valid=true;
+        for (const auto& p : hall.pillars()) {
+            auto pos=hall.walkablePosition({p.position.x,1.6f,p.position.z});
+            valid &= std::hypot(pos.x-p.position.x,pos.z-p.position.z) > p.baseRadiusM;
+            valid &= std::abs(p.position.x)<hall.room().lengthM*.5f &&
+                     std::abs(p.position.z)<hall.room().widthM*.5f;
+            for (const auto& q : hall.pillars())
+                if (q.id!=p.id) valid &= std::hypot(p.position.x-q.position.x,p.position.z-q.position.z)
+                                          > 1.74f*(p.baseRadiusM+q.baseRadiusM);
+        }
+        check(valid, "Separate playable posts with clearance for the listener");
+        engine.strikeAllPillars(.4f);
+        std::vector<float> chord;
+        engine.renderOffline(.6f,chord,true);
+        float rms=0,peak=0;
+        check(isBufferFiniteAndNonZero(chord,rms,peak) && engine.snapshotTelemetry().activeWavefronts.size()==125,
+              "All 125 strikes survive audio and visual processing");
+        engine.loadTemplePreset(TemplePresetId::Stonehenge);
+        const auto& stones=engine.temple().pillars();
+        bool pairs=stones.size()==40 && engine.temple().bluestones().size()==66;
+        for (size_t i=30;i+1<stones.size();i+=2)
+            pairs &= stones[i].heightM==stones[i+1].heightM &&
+                     std::abs(std::hypot(stones[i].position.x-stones[i+1].position.x,
+                                         stones[i].position.z-stones[i+1].position.z)-2.7f)<.001f;
+        check(pairs, "Five paired trilithons and two bluestone settings");
+    }
+
     // 8. El Castillo 91-step Bragg chirp preset
     {
         check(engine.loadTemplePreset(TemplePresetId::ElCastillo), "Loaded El Castillo preset");

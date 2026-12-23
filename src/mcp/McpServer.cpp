@@ -252,6 +252,7 @@ json McpServer::toolGetTempleState() {
         pillarsJson.push_back({
             {"id", p.id},
             {"ring", p.ring},
+            {"ring_name", p.ringName},
             {"shape", p.shape},
             {"instrument", instrumentTypeName(p.instrument)},
             {"freq_hz", hz},
@@ -612,17 +613,20 @@ json McpServer::toolRenderAcousticMapPng(const json& args) {
 
     // Left 680x768: Top-down 2D Temple Plan + Listener + Pillars
     const int mapCx = 340, mapCy = 384;
-    const float scale = 24.0f; // pixels per meter
+    const auto& room = engine_.temple().room();
+    const float scale = std::min({24.f, 640.f/room.lengthM, 728.f/room.widthM});
     auto snap = engine_.snapshotTelemetry();
     const auto& pillars = engine_.temple().pillars();
 
-    // Draw concentric rings
-    for (float ringR : {3.4f, 5.4f, 8.4f, 10.8f}) {
-        int pr = static_cast<int>(ringR * scale);
-        for (int a = 0; a < 720; ++a) {
-            float rad = static_cast<float>(a) * 0.0087266f;
-            setPx(mapCx + static_cast<int>(pr * std::cos(rad)),
-                  mapCy + static_cast<int>(pr * std::sin(rad)), 45, 42, 52);
+    // These radii apply only to Belur.
+    if (engine_.temple().presetId()==TemplePresetId::Belur42) {
+        for (float ringR : {3.4f, 5.4f, 8.4f, 10.8f}) {
+            int pr = static_cast<int>(ringR * scale);
+            for (int a = 0; a < 720; ++a) {
+                float rad = static_cast<float>(a) * 0.0087266f;
+                setPx(mapCx + static_cast<int>(pr * std::cos(rad)),
+                      mapCy + static_cast<int>(pr * std::sin(rad)), 45, 42, 52);
+            }
         }
     }
 
@@ -637,7 +641,7 @@ json McpServer::toolRenderAcousticMapPng(const json& args) {
         unsigned char r = static_cast<unsigned char>(std::min(255.0f, 120.0f + env * 135.0f));
         unsigned char g = static_cast<unsigned char>(std::min(255.0f, (symp ? 235.0f : 105.0f) + env * 110.0f));
         unsigned char b = static_cast<unsigned char>(std::min(255.0f, (symp ? 145.0f : 85.0f)));
-        int rad = (static_cast<int>(i) == selIdx) ? 13 : 9;
+        int rad = int(scale*((static_cast<int>(i) == selIdx) ? .55f : .39f));
         fillCircle(px, py, rad, r, g, b);
     }
 
@@ -753,7 +757,7 @@ std::string McpServer::handleMessage(const std::string& jsonLine) {
             }},
             {"serverInfo", {
                 {"name", "ancient-temple-synth-mcp"},
-                {"version", "0.1.0"}
+                {"version", "0.3.0"}
             }}
         };
     } else if (method == "ping") {

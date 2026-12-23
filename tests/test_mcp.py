@@ -1,4 +1,5 @@
 """Run with python tests/test_mcp.py after building temple_mcp."""
+from collections import Counter
 import json
 from pathlib import Path
 import os
@@ -72,9 +73,37 @@ class ServerTests(unittest.TestCase):
         path = self.call("render_acoustic_map_png", pillar_id=41)["png_path"]
         self.assertEqual(Path(path).read_bytes()[:4], b"\x89PNG")
 
+    def test_twin_hall_inventory_and_position(self):
+        self.call("set_temple_preset", preset="halebidu")
+        posts = self.call("get_temple_state")["pillars"]
+        self.assertEqual(Counter(p["shape"] for p in posts), {
+            "Srikara Grand Round": 8, "Indrakantha Fluted": 15, "Bhadraka Stepped": 7,
+            "Turned Nandi Pillar": 49, "Outer Bench Pillar": 40, "Slender Niche Pillar": 6})
+        zones = Counter(p["ring_name"] for p in posts)
+        self.assertEqual([zones[s] for s in ["south dome", "north dome", "south nandi", "north nandi"]],
+                         [4, 4, 30, 19])
+        self.assertEqual(sum(p["freq_hz"] == 478 for p in posts), 29)
+        def note(pillar):
+            take = self.call("simulate_strike_experiment", pillar_ids=[pillar], duration_sec=.7)
+            self.assertGreater(take["metrics"]["peak_dbfs"], -60)
+            return Path(take["wav_path"]).read_bytes()
+        last = note(125)
+        self.assertGreater(self.call("get_vertical_wave_snapshot", pillar_id=125)["max_abs_signal"], 0)
+        self.assertNotEqual(last, note(124))
+        self.call("set_listener_position", x=-8, z=-9)
+        self.assertNotEqual(last, note(125))
+        self.assertEqual(self.call("get_temple_state")["listener"]["z"], -9)
+        path = self.call("render_acoustic_map_png", pillar_id=125)["png_path"]
+        self.assertTrue(Path(path).is_file())
+
     def test_halls_and_voice(self):
-        for preset in ["halebidu", "stonehenge", "el_castillo", "suleymaniye", "belur"]:
-            self.call("set_temple_preset", preset=preset)
+        for preset, count in [("halebidu", 125), ("stonehenge", 40), ("el_castillo", 13),
+                              ("suleymaniye", 17), ("belur", 42)]:
+            loaded = self.call("set_temple_preset", preset=preset)
+            self.assertEqual(loaded["pillar_count"], count, preset)
+            posts = self.call("get_temple_state")["pillars"]
+            self.assertEqual([p["id"] for p in posts], list(range(1, count+1)))
+            self.assertEqual(len({tuple(p["pos"]) for p in posts}), count)
             result = self.call("simulate_strike_experiment", duration_sec=0.5)
             self.assertGreater(result["metrics"]["peak_dbfs"], -60, preset)
         ir = self.call("measure_room_impulse_response", duration_sec=2)

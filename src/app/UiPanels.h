@@ -7,6 +7,7 @@
 namespace temple {
 
 struct UiState {
+    int padBank = 0;
     int currentPresetIdx = 0;
     int sequenceModeIdx = 0;
     float staggerSec = 0.10f;

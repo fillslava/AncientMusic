@@ -86,14 +86,24 @@ void drawPerformance(AudioEngine& engine, const TelemetrySnapshot& telemetry, Ui
     }
     if (open) {
         ImGui::SameLine();
-        ImGui::BeginDisabled(!belur);
-        if (ImGui::Button("Play River of Steps")) loadExample(engine, ui, true);
-        ImGui::SameLine();
-        if (ImGui::Button("Play along")) loadExample(engine, ui, true, true);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("You play the flute. Tap W E R T as the marks reach the bottom.");
-        ImGui::SameLine();
-        if (ImGui::Button("Load sounds")) loadExample(engine, ui, false);
-        ImGui::EndDisabled();
+        if (belur) {
+            if (ImGui::Button("Play River of Steps")) loadExample(engine, ui, true);
+            ImGui::SameLine();
+            if (ImGui::Button("Play along")) loadExample(engine, ui, true, true);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("You play the flute. Tap W E R T as the marks reach the bottom.");
+            ImGui::SameLine();
+            if (ImGui::Button("Load sounds")) loadExample(engine, ui, false);
+        } else {
+            const int count = static_cast<int>(engine.temple().pillars().size());
+            const int banks = (count+15)/16;
+            ImGui::BeginDisabled(banks==1);
+            if (ImGui::Button("< Prev")) ui.padBank=(ui.padBank+banks-1)%banks;
+            ImGui::SameLine();
+            if (ImGui::Button("Next >")) ui.padBank=(ui.padBank+1)%banks;
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::Text("Pads %d-%d of %d",ui.padBank*16+1,std::min(count,(ui.padBank+1)*16),count);
+        }
         ImGui::SameLine();
         if (recorder.recording()) {
             if (ImGui::Button("Save take")) saveTake(engine, ui);
@@ -105,7 +115,7 @@ void drawPerformance(AudioEngine& engine, const TelemetrySnapshot& telemetry, Ui
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Records stereo output for up to 3 minutes, including the mic if enabled.");
-        if (!belur) ImGui::TextDisabled("Choose Belur for River of Steps. Pads follow the current hall.");
+
     }
 
     auto cue = std::lower_bound(ui.fluteCues.begin(), ui.fluteCues.end(), telemetry.scoreSeconds - .1f,
@@ -114,7 +124,7 @@ void drawPerformance(AudioEngine& engine, const TelemetrySnapshot& telemetry, Ui
     const float gap = 4;
     float padWidth = std::max(32.f, (ImGui::GetContentRegionAvail().x - 7 * gap) / 8);
     for (int i = 0; i < 16; ++i) {
-        int id = belur ? ids[i] : i + 1;
+        int id = belur ? ids[i] : ui.padBank*16 + i + 1;
         int idx = engine.temple().findPillarIndexById(id);
         auto key = static_cast<ImGuiKey>(ImGuiKey_A + letters[i] - 'A');
         bool play = keys && ImGui::IsKeyPressed(key, false);
@@ -132,7 +142,8 @@ void drawPerformance(AudioEngine& engine, const TelemetrySnapshot& telemetry, Ui
             if (glass) hz *= 4;
             auto note = engine.tuning().analyzeFrequency(hz);
             char text[32];
-            std::snprintf(text, sizeof(text), "%c\n%s", letters[i], note.noteName.c_str());
+            if (belur) std::snprintf(text, sizeof(text), "%c\n%s", letters[i], note.noteName.c_str());
+            else std::snprintf(text, sizeof(text), "%c  %s\n#%d", letters[i], note.noteName.c_str(),id);
             float glow = idx < static_cast<int>(telemetry.pillarEnvelopes.size())
                 ? std::min(1.0f, telemetry.pillarEnvelopes[idx] * 5) : 0;
             ImVec4 color = glass ? ImVec4(.34f,.23f,.13f,1) : flute ? ImVec4(.08f,.27f,.30f,1)
@@ -180,6 +191,13 @@ void drawPerformance(AudioEngine& engine, const TelemetrySnapshot& telemetry, Ui
                         ui.playAlong ? "Your flute" : "Flute", upcoming.c_str(),
                         std::max(0.f, cue->seconds - telemetry.scoreSeconds));
         } else if (belur) ImGui::Text("D F . G H . . .    |    W . . E R . . .     Shift soft   Space stop");
+        else {
+            const int selected=engine.selectedPillarIndex();
+            if (selected>=0 && selected<static_cast<int>(engine.temple().pillars().size())) {
+                const auto& p=engine.temple().pillars()[selected];
+                ImGui::TextColored({.95f,.78f,.48f,1},"#%d   %s   /   %s",p.id,p.ringName.c_str(),p.shape.c_str());
+            }
+        }
         if (recorder.recording()) {
             ImGui::TextColored(ImVec4(1,.5f,.35f,1), "REC  %us / 180s    %s",
                 unsigned(recorder.frames() / AudioEngine::kDefaultSampleRate),

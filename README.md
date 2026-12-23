@@ -18,6 +18,14 @@ Use **arrow keys** to move. **Right-drag** to turn in first person. **F2** switc
 
 Under **Sing in the hall**, enable **Live mic** after plugging in headphones. Sing a short note and pause. **Voice Temple Reverb Mix** at 1 lets you hear the reflected voice alone when pillar excitation is off. Press **Space** to mute the mic and silence all voices. [Learn the keyboard and record a take](docs/playing-guide.md).
 
+## Explore the other four sites
+
+Choose **Temple** in the left panel. Press **M** for a full map. Hover over a marker to see its ID and pitch, click to strike it, or **Shift-click** a clear spot to move. Press **M** again to listen from there. **Prev** and **Next** switch banks of 16 keys.
+
+Halebidu has **125 individually playable columns** across the connected halls and two Nandi pavilions. Try **South hall** and play **Q W**, then switch to **North hall** and play **E R**. The first four columns share a pitch. Listen for changes in distance and direction.
+
+[Explore the four layouts and their sources](docs/playing-guide.md#four-more-places-to-play). To launch directly in a particular room, run `build\temple_app.exe --preset halebidu`. The other preset names are `el_castillo`, `stonehenge`, `suleymaniye` and `belur`. Append `--map` for the plan or `--listener -8 -9 0 15` for a starting X, Z, yaw and tilt in metres and degrees.
+
 ## Play River of Steps
 
 Double-click **Play AncientMusic.cmd** in the project folder. This opens Belur with the example sounds loaded and the microphone off. Choose **Play River of Steps** to hear the 100-second piece, **Play along** to take the flute part, or **Record take** to capture your own performance. Press **Space** to silence the hall.

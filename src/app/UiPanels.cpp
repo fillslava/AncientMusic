@@ -25,6 +25,66 @@ void drawTempleUiPanels(AudioEngine& engine,
                         CameraState& camera,
                         const TelemetrySnapshot& telemetry,
                         UiState& ui) {
+    if (camera.plan) {
+        const auto& hall=engine.temple();
+        auto& io=ImGui::GetIO();
+        ImGui::SetNextWindowPos({12,12});
+        ImGui::Begin("Plan",nullptr,ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoDecoration);
+        const bool back=ImGui::Button("M  Back to hall");
+        ImGui::SameLine();
+        ImGui::Text("%zu playable",hall.pillars().size());
+        ImGui::Text("Click to strike   /   Scroll to zoom");
+        ImGui::Text("Shift-click to move the listener");
+        if(engine.isMicActive()) ImGui::TextColored({1,.58f,.33f,1},"LIVE MIC   Space to mute");
+        ImGui::End();
+        if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Space,false)) {
+            if (engine.isMicActive()) engine.setMicEnabled(false);
+            engine.silenceAll();
+            ui.synthVocalOn=false;
+        }
+        const auto vp=camera.projMatrix(io.DisplaySize.x/std::max(1.f,io.DisplaySize.y))*camera.viewMatrix();
+        auto screen = [&](Vec3 p) {
+            auto q=vp*glm::vec4(p.x,p.y,p.z,1);
+            return ImVec2((1+q.x/q.w)*.5f*io.DisplaySize.x,(1-q.y/q.w)*.5f*io.DisplaySize.y);
+        };
+        auto* draw=ImGui::GetBackgroundDrawList();
+        const int selected=engine.selectedPillarIndex();
+        for (const auto& p : hall.pillars()) {
+            ImVec2 center=screen({p.position.x,p.heightM,p.position.z});
+            bool active=p.id==selected+1;
+            float radius=active ? 6.f : 3.4f;
+            draw->AddCircleFilled(center,radius+1.6f,IM_COL32(19,24,24,225));
+            draw->AddCircleFilled(center,radius,active ? IM_COL32(255,176,58,255) : IM_COL32(250,229,182,239));
+        }
+        if (hall.presetId()==TemplePresetId::Halebidu125) {
+            auto caption=[&](float x,float z,const char* title) {
+                auto pos=screen({x,0,z});
+                auto size=ImGui::CalcTextSize(title);
+                pos.x-=size.x*.5f;
+                pos.y-=size.y*.5f;
+                draw->AddRectFilled({pos.x-6,pos.y-4},{pos.x+size.x+6,pos.y+size.y+4},IM_COL32(14,32,34,218),4);
+                draw->AddText(pos,IM_COL32(250,240,217,255),title);
+            };
+            caption(-8,-20,"North hall");
+            caption(-8,20,"South hall");
+            caption(14,-17.5f,"North Nandi   19");
+            caption(14,17.5f,"South Nandi   30");
+        }
+        auto marker=screen(telemetry.listener.pos);
+        draw->AddCircleFilled(marker,6,IM_COL32(13,40,41,230));
+        draw->AddCircleFilled(marker,4,IM_COL32(73,245,197,255));
+        if (!io.WantCaptureMouse) {
+            int idx=renderer.pickPillar(io.MousePos.x,io.MousePos.y,int(io.DisplaySize.x),int(io.DisplaySize.y),hall,camera);
+            if (idx>=0) {
+                const auto& p=hall.pillars()[idx];
+                ImGui::SetTooltip("#%d  %s  /  %s  /  %.1f Hz",p.id,p.ringName.c_str(),p.shape.c_str(),
+                                  engine.tuning().scaleFreq(p.baseHzAt440));
+            }
+        }
+        if (engine.recorder().full()) saveTake(engine,ui);
+        if (back) { camera.frame(hall.presetId()); camera.walking=true; }
+        return;
+    }
     if (ui.compact) {
         ImGui::SetNextWindowPos({12,12});
         ImGui::Begin("Listening",nullptr,ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoDecoration);
@@ -47,7 +107,7 @@ void drawTempleUiPanels(AudioEngine& engine,
     if (ImGui::CollapsingHeader("1. Temple & 3D Listener", ImGuiTreeNodeFlags_DefaultOpen)) {
         const char* presets[5] = {
             "Belur Chennakeshava (42 Pillars)",
-            "Halebidu Hoysaleswara (Twin Hall)",
+            "Halebidu Twin Hall (125 Pillars)",
             "El Castillo, Chichen Itza (Bragg Chirp)",
             "Stonehenge (30m Sarsen Ring)",
             "Suleymaniye Mosque (Helmholtz Dome)"
@@ -56,6 +116,11 @@ void drawTempleUiPanels(AudioEngine& engine,
             auto pid = static_cast<TemplePresetId>(ui.currentPresetIdx);
             if (engine.loadTemplePreset(pid)) {
                 ui.sequenceModeIdx = 0;
+                ui.padBank = 0;
+                ui.fluteCues.clear();
+                ui.playAlong = ui.synthVocalOn = false;
+                camera.walking = true;
+                camera.frame(pid);
                 renderer.rebuildForTemple(engine.temple());
                 ui.statusBanner = std::string("Loaded ") + templeDisplayName(pid);
             } else {
@@ -81,24 +146,42 @@ void drawTempleUiPanels(AudioEngine& engine,
         }
         if (moved) engine.setListenerPose(lp);
 
-        if (ImGui::Button("Center of 4 Pillars")) {
+        const auto site=engine.temple().presetId();
+        if (ImGui::Button(site==TemplePresetId::Belur42 ? "Center of 4 Pillars" : "Home")) {
             engine.resetListenerToCenter4Pillars();
-            camera.target = glm::vec3(0.0f, 1.8f, 0.0f);
+            camera.frame(site);
+            camera.walking=true;
         }
         ImGui::SameLine();
-        if (ImGui::Button("Top Map")) {
-            camera.walking = false;
-            camera.target = glm::vec3(0.0f, 0.0f, 0.0f);
-            camera.distance = 24.0f;
-            camera.pitch = 1.48f;
-        }
+        if (ImGui::Button("M  Top Map")) camera.frame(site,true);
         ImGui::SameLine();
-        if (ImGui::Button("East Door")) {
-            camera.walking = false;
-            camera.target = glm::vec3(0.0f, 2.0f, 0.0f);
-            camera.distance = 17.0f;
-            camera.yaw = 0.0f;
-            camera.pitch = 0.25f;
+        if (ImGui::Button(site==TemplePresetId::Belur42 ? "East Door" : "Overview")) {
+            camera.walking=false;
+            camera.frame(site);
+            if (site==TemplePresetId::Belur42) {
+                camera.distance=17;
+                camera.yaw=0;
+                camera.pitch=.25f;
+            }
+        }
+        auto visit = [&](const char* name, float x, float z, float yaw, float tilt) {
+            if (!ImGui::Button(name)) return;
+            engine.setListenerPose({{x,1.6f,z},yaw,0});
+            camera.walking=true;
+            camera.tilt=tilt;
+        };
+        if (site==TemplePresetId::Halebidu125) {
+            visit("South hall",-8,9,0,.1f); ImGui::SameLine();
+            visit("North hall",-8,-9,0,.1f); ImGui::SameLine();
+            visit("S Nandi",9,9,0,.03f); ImGui::SameLine();
+            visit("N Nandi",9,-9,0,.03f);
+        } else if (site==TemplePresetId::Suleymaniye) {
+            ImGui::SameLine(); visit("Dome",0,0,0,1.36f);
+            ImGui::SameLine(); visit("Arcade",-20,22,0,.25f);
+        } else if (site==TemplePresetId::Stonehenge) {
+            ImGui::SameLine(); visit("Approach",21,0,3.14159f,.16f);
+        } else if (site==TemplePresetId::ElCastillo) {
+            ImGui::SameLine(); visit("Plaza",-9,21,-.37f,.23f);
         }
     }
 
@@ -223,7 +306,7 @@ void drawTempleUiPanels(AudioEngine& engine,
             "Manual (Click Pillars)",
             "Outward Stagger (Center -> Walls)",
             "4-Voice Round",
-            "Pilgrim Walk (Clockwise)",
+            "Pilgrim Walk (by pillar ID)",
             "Gamelan Layers",
             "All Pillars Together"
         };

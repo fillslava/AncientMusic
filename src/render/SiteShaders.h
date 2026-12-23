@@ -1,0 +1,194 @@
+#pragma once
+
+namespace temple::shaders {
+
+inline const char* kSiteVert = R"(
+#version 330 core
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in float material;
+uniform mat4 vp;
+out vec3 p;
+flat out vec3 n;
+flat out int m;
+void main(){
+    p=position;
+    n=normal;
+    m=int(material);
+    gl_Position=vp*vec4(p,1.);
+}
+)";
+
+inline const char* kSiteFrag = R"(
+#version 330 core
+in vec3 p;
+flat in vec3 n;
+flat in int m;
+uniform vec3 eye;
+uniform int site;
+uniform int count;
+uniform vec4 posts[128];
+out vec4 color;
+
+float hash(vec2 p){
+    vec3 a=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
+    a+=dot(a,a.yzx+33.33);
+    return fract((a.x+a.y)*a.z);
+}
+float noise(vec2 p){
+    vec2 i=floor(p),f=fract(p);
+    f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+               mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+}
+float line(float d,float w){
+    float aa=max(.0001,fwidth(d)*.62);
+    return 1.-smoothstep(w-aa,w+aa,abs(d));
+}
+float seam(vec2 uv) {
+    vec2 q=.5-abs(fract(uv)-.5);
+    return min(q.x,q.y);
+}
+float masonry(vec2 uv){
+    uv.x+=.5*mod(floor(uv.y),2.);
+    return (.84+.28*hash(floor(uv)))*(1.-.52*line(seam(uv),.016));
+}
+float shadow(vec2 q){
+    float v=1.;
+    for(int i=0;i<count;++i) {
+        vec4 a=posts[i];
+        vec2 d=q-a.xy;
+        float r=a.z, len=a.w;
+        vec2 shaft=vec2(.65,-.95)*len;
+        float t=clamp(dot(d,shaft)/dot(shaft,shaft),0.,1.);
+        vec2 s=d-t*shaft;
+        float contact=smoothstep(.72,6.,dot(d,d)/(r*r));
+        float sun=smoothstep(.62,1.5+3.5*t,dot(s,s)/(r*r));
+        v=min(v,(.55+.45*contact)*(.59+.41*sun));
+    }
+    return v;
+}
+void main() {
+    vec3 ray=normalize(p-eye);
+    vec3 N=dot(n,ray)>0.?-n:n;
+    float dist=length(p-eye);
+    vec3 sun=normalize(vec3(-.65,1.,.95));
+    vec3 haze=vec3(.89,.84,.72);
+    if(m==0){
+        float h=clamp(ray.y,0.,1.);
+        vec2 sky=ray.xz/(h+.09);
+        float cloud=.61*noise(sky*2.)+.26*noise(sky*6.)+.13*noise(sky*19.);
+        vec3 c=mix(haze,vec3(.15,.43,.66),sqrt(h)*1.13);
+        c=mix(c,vec3(.99,.96,.91),.74*smoothstep(.5,.8,cloud)*smoothstep(0.,.16,h));
+        c+=vec3(.94,.73,.46)*pow(max(0.,dot(ray,sun)),28.);
+        color=vec4(c,1.);
+        return;
+    }
+    vec2 uv=abs(N.y)>.62?p.xz:vec2(abs(N.x)>abs(N.z)?p.z:p.x,p.y);
+    float grit=.52*noise(uv*1.6)+.25*noise(uv*9.)+.16*noise(uv*48.)+.07*noise(uv*213.);
+    float light=max(0.,dot(N,sun));
+    vec3 c=vec3(.36,.29,.21);
+    bool ground=(m==1 || m==2 || m==13);
+    if(m==1 || m==19){
+        float grass=.44*noise(uv*.2)+.32*noise(uv*1.2)+.24*noise(uv*50.);
+        c=mix(vec3(.18,.26,.13),vec3(.75,.68,.32),grass);
+        if(m==19) c*=vec3(.49,.69,.63);
+        if(site==3 && m==1){
+            float d=length(p.xz);
+            float path=exp(-.51*pow(abs(d-12.8),2.))+.55*exp(-.42*abs(p.z))*step(0.,p.x);
+            c=mix(c,vec3(.64,.53,.34),min(.68,path)*noise(uv*.85));
+        }
+    } else if(m==2){
+        c=(site==1?vec3(.44,.367,.28):vec3(.70,.61,.45))*masonry(uv/vec2(1.48,1.03));
+        if(site==1) {
+            vec2 q=vec2(p.x+8.,abs(p.z)-9.);
+            float a=atan(q.y,q.x),d=length(q);
+            float band=line(d-2.6,.044)+line(d-2.42,.022)+line(d-1.42-.41*cos(12.*a),.015);
+            c+=vec3(.43,.29,.13)*band;
+            c*=.77+.30*smoothstep(1.,5.,abs(p.z)-9.)+.6*smoothstep(-4.,5.,p.x);
+        }
+    } else if(m==3 || m==4 || m==6 || m==7){
+        c=vec3(.28,.225,.165);
+        if(m==3) c*=masonry(uv/1.65);
+        if(m==4){
+            float carving=cos(uv.y*41.)+.75*cos(uv.x*23.+sin(uv.y*27.));
+            c*=.87+.28*carving;
+        }
+        if(m==6){
+            vec2 q=vec2(p.x+8.,abs(p.z)-9.);
+            float a=atan(q.y,q.x),d=length(q);
+            c+=vec3(.38,.244,.09)*pow(abs(cos(a*8.+sin(4.*d))),4.);
+        }
+        if(m==7){
+            vec2 v=abs(fract(uv*2.7)-.5);
+            float cut=abs(v.x+v.y-.28);
+            if(cut<.13 && p.y>1. && p.y<4.2) discard;
+            c*=.83+.3*cos(cut*46.);
+        }
+    } else if(m==5) {
+        c=vec3(.69,.425,.13)*(.86+.41*cos(uv.y*93.));
+    } else if(m==8 || m==9){
+        c=(m==8?vec3(.82,.737,.58):vec3(.65,.55,.429))*masonry(uv/vec2(.89,.38));
+        if(m==9 && abs(N.y)<.2) {
+            c*=.77;
+            vec2 q=abs(p.xz-vec2(45.65,0));
+            if(min(q.x,q.y)<3.81 && p.y<24.) {
+                float course=fract(p.y*91./24.);
+                c*=.67+.42*smoothstep(.15,.83,course);
+            }
+        }
+        c*=.85+.17*smoothstep(0.,2.,p.y);
+    } else if(m==10) {
+        c=vec3(.052,.043,.037);
+    } else if(m==11 || m==12) {
+        c=(m==11 ? vec3(.547,.51,.444) : vec3(.351,.38,.385));
+        c*=.5+grit;
+        c+=vec3(.16,.18,.07)*smoothstep(.59,.75,noise(uv*3.)*.45+grit*.55);
+    } else if(m==13){
+        vec2 q=abs(fract(uv/vec2(1.48,.91))-.5);
+        float stripe=line(q.x-.468,.017)+line(q.x-.421,.005);
+        float petal=line(length(q)-.162-.033*cos(8.*atan(q.x,q.y)),.009);
+        c=vec3(.53,.104,.105)+vec3(.35,.25,.13)*(stripe+petal*.48);
+        c*=.72+.35*smoothstep(-.4,.4,cos(p.z*.73+p.x*.33))+.23*noise(uv*.2);
+    } else if(m==14 || m==15 || m==20) {
+        if(m==20) {
+            vec2 d=vec2(p.x-10.8*clamp(round(p.x/10.8),-2.,2.),abs(p.z)-22.05);
+            if(length(d)<5.33 || (abs(p.z)<13.25 && length(vec2(max(0.,abs(p.x)-13.25),p.z))<13.25)) discard;
+        }
+        c=m==15?vec3(.52,.202,.152):vec3(.88,.81,.706);
+        if(abs(N.y)<.1) c*=.88+.12*masonry(uv/vec2(1.4,.55));
+    } else if(m==16){
+        vec2 tile=fract(uv*3.1)-.5;
+        float d=length(tile);
+        float bars=line(d-.373,.036)+line(abs(tile.x)+abs(tile.y)-.54,.035);
+        c=mix(vec3(1.37,1.21,.95),mix(vec3(.27,.494,.56),vec3(.66,.202,.123),step(.5,hash(floor(uv*3.1)))),min(1.,bars));
+    } else if(m==17){
+        vec2 q=p.xz;
+        if(p.y<39.) {
+            if(abs(p.z)>15.) q-=vec2(round(p.x/10.8)*10.8,sign(p.z)*22.05);
+            else q.x-=sign(p.x)*13.25;
+        }
+        float a=atan(q.y,q.x), d=length(q)/(abs(p.z)>15.?5.4:13.25);
+        float b=d+.037*cos(24.*a);
+        float motif=line(b-.6,.026)+line(b-.31,.018)+line(d-.86,.022)+line(d-.94,.016);
+        c=mix(vec3(.86,.76,.60),vec3(.184,.316,.376),clamp(motif,0.,1.));
+        if(d<.19 || d>.968) c=vec3(.46,.19,.132);
+        c+=vec3(.18,.145,.09)*cos(32.*a)*cos(49.*d);
+    } else if(m==21) {
+        float glint=pow(max(0.,dot(N,normalize(sun-ray))),17.);
+        c=vec3(.195,.175,.16)*(.75+.5*grit)+vec3(.21,.17,.13)*glint;
+    } else if(m==18) {
+        c=vec3(1.5,1.21,.72);
+    }
+    if(m!=16 && m!=18) {
+        c*=.68+.62*grit;
+        c*=site==4?vec3(.74,.72,.69)+light*.36:vec3(.54,.56,.63)+vec3(.64,.565,.44)*light;
+        if(ground && dist<115.) c*=mix(shadow(p.xz),1.,smoothstep(20.,57.,eye.y)*.65);
+    }
+    float fog=site==1?.019:site==4?.003:.005;
+    if(eye.y>12.) fog*=.21;
+    if(site==1) haze=vec3(.67,.52,.33);
+    color=vec4(mix(c,haze,1.-exp(-dist*fog)),1.);
+}
+)";
+} // namespace temple::shaders

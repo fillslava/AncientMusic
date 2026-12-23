@@ -46,6 +46,7 @@ void TempleAcoustics3D::configure(const RoomGeometry& room, size_t maxSources, f
     sourceLines_.resize(maxSources);
     for (auto& sl : sourceLines_) {
         sl.buf.assign(srcBufSize, 0.0f);
+        sl.path.valid = false;
         sl.writePos = 0;
         sl.lpL = sl.lpR = 0.0f;
     }
@@ -62,19 +63,9 @@ void TempleAcoustics3D::configure(const RoomGeometry& room, size_t maxSources, f
     }
     updateFdnCoefficients();
 
-    // El Castillo 91-step Bragg diffraction grating: riser=0.264m, tread=0.262m, listener 18m from base
-    const float d0 = 18.0f;
-    const float h0 = 1.6f;
-    float maxBraggSec = 0.0f;
-    for (int k = 0; k < kBraggSteps; ++k) {
-        float dx = d0 + static_cast<float>(k) * 0.262f;
-        float dy = static_cast<float>(k) * 0.264f - h0;
-        float dist = std::sqrt(dx * dx + dy * dy);
-        float tau = (2.0f * dist) / kSpeedOfSound;
-        braggDelaysSamples_[k] = tau * sampleRate_;
-        maxBraggSec = std::max(maxBraggSec, tau);
-    }
-    braggBuf_.assign(static_cast<size_t>((maxBraggSec + 0.05f) * sampleRate_), 0.0f);
+    // Long enough for the walkable corners of the plaza and the summit.
+    braggBuf_.assign(static_cast<size_t>(.45f*sampleRate_),0.f);
+    updateChirp({0,1.6f,0});
     braggWrite_ = 0;
 
     // Suleymaniye Helmholtz clay jars (63 - 250 Hz narrowband damping)
@@ -85,7 +76,20 @@ void TempleAcoustics3D::configure(const RoomGeometry& room, size_t maxSources, f
     }
 }
 
+void TempleAcoustics3D::updateChirp(Vec3 listener) {
+    // Shared reflection of the room send, approximated by a source at the ears.
+    chirpListener_=listener;
+    for (int k=0; k<kBraggSteps; ++k) {
+        float t=float(k)/kBraggSteps;
+        float dx=kStairFoot+t*kStairRun-listener.x;
+        float dy=t*kStairRise-listener.y;
+        float distance=std::sqrt(dx*dx+dy*dy+listener.z*listener.z);
+        braggDelaysSamples_[k]=2.f*distance*sampleRate_/kSpeedOfSound;
+    }
+}
+
 void TempleAcoustics3D::setParams(const AcousticsParams& p) {
+    for (auto& sl : sourceLines_) sl.path.valid = false;
     params_ = p;
     if (!started_) roomMix_ = p.roomEnabled ? 1.f : 0.f;
     updateFdnCoefficients();
@@ -112,6 +116,7 @@ void TempleAcoustics3D::reset() {
     for (auto& f : helmholtzR_) f.z1 = f.z2 = 0.0f;
     for (auto& sl : sourceLines_) {
         std::fill(sl.buf.begin(), sl.buf.end(), 0.0f);
+        sl.path.valid = false;
         sl.writePos = 0;
         sl.lpL = sl.lpR = 0.0f;
     }
@@ -129,28 +134,20 @@ float TempleAcoustics3D::readFrac(const std::vector<float>& buf, size_t writePos
     float maxDelay = static_cast<float>(n - 2);
     float d = std::clamp(delaySamples, 1.0f, maxDelay);
     float readPos = static_cast<float>(writePos) - d;
-    while (readPos < 0.0f) readPos += static_cast<float>(n);
-    size_t i0 = static_cast<size_t>(readPos) % n;
-    size_t i1 = (i0 + 1) % n;
-    float frac = readPos - std::floor(readPos);
+    if (readPos < 0.f) readPos += static_cast<float>(n);
+    size_t i0 = static_cast<size_t>(readPos);
+    float frac = readPos - static_cast<float>(i0);
+    if (i0 >= n) i0 = 0;
+    size_t i1 = i0 + 1 == n ? 0 : i0 + 1;
     return buf[i0] * (1.0f - frac) + buf[i1] * frac;
 }
 
-void TempleAcoustics3D::feedSourceSample(size_t sourceIdx,
-                                         float sample,
-                                         const Vec3& sourcePos,
-                                         const ListenerPose& listener,
-                                         float& outDirectL,
-                                         float& outDirectR,
-                                         float& outReverbSendL,
-                                         float& outReverbSendR,
-                                         float directGain) {
-    if (sourceIdx >= sourceLines_.size()) return;
-    auto& sl = sourceLines_[sourceIdx];
-
-    // Write dry sample into source propagation delay line
-    sl.buf[sl.writePos] = sample;
-
+void TempleAcoustics3D::updatePath(Path& path, const Vec3& sourcePos, const ListenerPose& listener) {
+    path.valid = true;
+    path.source = sourcePos;
+    path.ears = listener.pos;
+    path.yaw = listener.yawRad;
+    path.count = 0;
     // Vector from listener to source
     float dx = sourcePos.x - listener.pos.x;
     // Callers supply the actual emission height, including for impulse tests and voice.
@@ -168,8 +165,8 @@ void TempleAcoustics3D::feedSourceSample(size_t sourceIdx,
     // Direct sound: speed-of-sound propagation delay + binaural ITD (±0.35 ms)
     float baseDelaySamp = (clampedDist / kSpeedOfSound) * sampleRate_;
     float itdSamp = pan * 0.00035f * sampleRate_;
-    float sL = readFrac(sl.buf, sl.writePos, baseDelaySamp + std::max(0.0f, itdSamp));
-    float sR = readFrac(sl.buf, sl.writePos, baseDelaySamp + std::max(0.0f, -itdSamp));
+    path.delayL = baseDelaySamp + std::max(0.0f, itdSamp);
+    path.delayR = baseDelaySamp + std::max(0.0f, -itdSamp);
 
     // Distance attenuation + head-shadow ILD & gentle lowpass on contralateral ear
     float atten = 1.0f / (1.0f + 0.22f * clampedDist);
@@ -182,17 +179,12 @@ void TempleAcoustics3D::feedSourceSample(size_t sourceIdx,
     // A source behind the listener loses treble at both ears.
     const float rear = std::max(0.f, -(dx*cosY + dz*sinY) / clampedDist);
     const float air = 1.f / (1.f + .015f * clampedDist + .52f * rear);
-    shadowL *= air;
-    shadowR *= air;
-    sl.lpL += shadowL * (sL - sl.lpL);
-    sl.lpR += shadowR * (sR - sl.lpR);
+    path.shadowL = shadowL * air;
+    path.shadowR = shadowR * air;
+    path.gainL = gainL;
+    path.gainR = gainR;
+    path.spread = 1.f + .045f * std::min(clampedDist, 16.f);
 
-    float dirL = sl.lpL * gainL;
-    float dirR = sl.lpR * gainR;
-
-    // 1st-order Image-Source Early Reflections (4 walls + floor + overhead dome focus)
-    float earlyL = 0.0f;
-    float earlyR = 0.0f;
     if (params_.earlyGain > 1e-4f) {
         const float halfL = room_.lengthM * 0.5f;
         const float halfW = room_.widthM * 0.5f;
@@ -203,11 +195,10 @@ void TempleAcoustics3D::feedSourceSample(size_t sourceIdx,
             float idy = iy - listener.pos.y;
             float idz = iz - listener.pos.z;
             float idist = std::max(0.8f, std::sqrt(idx * idx + idy * idy + idz * idz));
-            float s = readFrac(sl.buf, sl.writePos, (idist / kSpeedOfSound) * sampleRate_);
             float g = reflGain / (1.0f + 0.20f * idist);
             float ipan = std::clamp((-idx * sinY + idz * cosY) / idist, -1.0f, 1.0f);
-            earlyL += s * g * (0.5f - 0.35f * ipan);
-            earlyR += s * g * (0.5f + 0.35f * ipan);
+            path.echoes[path.count++] = {(idist / kSpeedOfSound) * sampleRate_,
+                                          g*(.5f-.35f*ipan), g*(.5f+.35f*ipan)};
         };
 
         // 4 stone walls
@@ -221,34 +212,72 @@ void TempleAcoustics3D::feedSourceSample(size_t sourceIdx,
         if (!room_.openAir)
             addImage(sourcePos.x, 2.f * room_.heightM - sourcePos.y, sourcePos.z, .63f);
 
-        // Overhead central lotus dome focused reflection (true two-leg path: source -> dome -> listener)
+        // Each canopy contributes a path via its own spring centre.
         if (room_.hasDome && params_.domeFocusGain > 1e-4f) {
-            float dSrcDome = std::sqrt((sourcePos.x - room_.domeCenter.x) * (sourcePos.x - room_.domeCenter.x) +
-                                       (sourcePos.y - room_.domeCenter.y) * (sourcePos.y - room_.domeCenter.y) +
-                                       (sourcePos.z - room_.domeCenter.z) * (sourcePos.z - room_.domeCenter.z));
-            float dDomeLis = std::sqrt((listener.pos.x - room_.domeCenter.x) * (listener.pos.x - room_.domeCenter.x) +
-                                       (listener.pos.y - room_.domeCenter.y) * (listener.pos.y - room_.domeCenter.y) +
-                                       (listener.pos.z - room_.domeCenter.z) * (listener.pos.z - room_.domeCenter.z));
-            float domePathDist = std::max(clampedDist + 0.5f, dSrcDome + dDomeLis);
-            float sDome = readFrac(sl.buf, sl.writePos, (domePathDist / kSpeedOfSound) * sampleRate_);
-            float horizSrc = std::hypot(sourcePos.x - room_.domeCenter.x, sourcePos.z - room_.domeCenter.z);
-            float horizLis = std::hypot(listener.pos.x - room_.domeCenter.x, listener.pos.z - room_.domeCenter.z);
-            float focusBoost = 1.0f + 1.2f * std::exp(-0.08f * (horizSrc * horizSrc + horizLis * horizLis));
-            float gDome = (params_.domeFocusGain * focusBoost) / (1.0f + 0.18f * domePathDist);
-            earlyL += sDome * gDome * 0.5f;
-            earlyR += sDome * gDome * 0.5f;
+            auto reflectDome = [&](Vec3 center) {
+                auto horizontal2 = [&](Vec3 p) {
+                    const float dx = p.x-center.x, dz = p.z-center.z;
+                    return dx*dx + dz*dz;
+                };
+                const float a = horizontal2(sourcePos), b = horizontal2(listener.pos);
+                const float dy = center.y-sourcePos.y, ey = center.y-listener.pos.y;
+                float distance = std::max(clampedDist+.5f, std::sqrt(a+dy*dy)+std::sqrt(b+ey*ey));
+                float focus = 1.f + 1.2f * std::exp(-.08f * (a+b));
+                float gain = .5f * params_.domeFocusGain * focus / (1.f+.18f*distance);
+                path.echoes[path.count++] = {(distance / kSpeedOfSound) * sampleRate_,gain,gain};
+            };
+            Vec3 center = room_.domeCenter;
+            reflectDome(center);
+            if (room_.mirrorDomeAcrossZ) {
+                center.z = -center.z;
+                reflectDome(center);
+            }
         }
+    }
+}
+
+void TempleAcoustics3D::feedSourceSample(size_t sourceIdx,
+                                         float sample,
+                                         const Vec3& sourcePos,
+                                         const ListenerPose& listener,
+                                         float& outDirectL,
+                                         float& outDirectR,
+                                         float& outReverbSendL,
+                                         float& outReverbSendR,
+                                         float directGain) {
+    if (sourceIdx >= sourceLines_.size()) return;
+    auto& sl = sourceLines_[sourceIdx];
+
+    // Write dry sample into source propagation delay line
+    sl.buf[sl.writePos] = sample;
+
+    // Reuse the delay taps while the listener is still. Motion retains sample-rate updates.
+    auto same = [](Vec3 a, Vec3 b) { return a.x==b.x && a.y==b.y && a.z==b.z; };
+    if (params_.enableBraggChirp && !same(chirpListener_,listener.pos))
+        updateChirp(listener.pos);
+    auto& path = sl.path;
+    if (!path.valid || !same(sourcePos,path.source) || !same(listener.pos,path.ears) ||
+        listener.yawRad!=path.yaw) updatePath(path,sourcePos,listener);
+    sl.lpL += path.shadowL * (readFrac(sl.buf,sl.writePos,path.delayL)-sl.lpL);
+    sl.lpR += path.shadowR * (readFrac(sl.buf,sl.writePos,path.delayR)-sl.lpR);
+    float dirL = sl.lpL*path.gainL, dirR = sl.lpR*path.gainR;
+    float earlyL = 0, earlyR = 0;
+    for (int i=0; i<path.count; ++i) {
+        const auto& echo = path.echoes[i];
+        float delayed = readFrac(sl.buf,sl.writePos,echo.delay);
+        earlyL += delayed*echo.left;
+        earlyR += delayed*echo.right;
     }
 
     outDirectL += directGain * dirL + earlyL * params_.earlyGain * roomMix_;
     outDirectR += directGain * dirR + earlyR * params_.earlyGain * roomMix_;
 
     // Diffuse energy drops more slowly with distance than the direct path.
-    float spread = 1.f + .045f * std::min(clampedDist, 16.f);
+    float spread = path.spread;
     outReverbSendL += (dirL * spread * 0.65f + earlyL * 0.55f);
     outReverbSendR += (dirR * spread * 0.65f + earlyR * 0.55f);
 
-    sl.writePos = (sl.writePos + 1) % sl.buf.size();
+    if (++sl.writePos == sl.buf.size()) sl.writePos = 0;
 }
 
 void TempleAcoustics3D::processLateField(float sendL, float sendR, float& outWetL, float& outWetR) {

@@ -18,13 +18,42 @@ int main(int argc, char** argv) {
     int smokeTestFrames = 0;
     bool demo = false;
     bool playAlong = false;
-    bool studio = false;
+    bool studio = false, map = false, clean = false;
+    bool positionOverride=false;
+    float angle=0;
+    ListenerPose customPose;
+    TemplePresetId startPreset = TemplePresetId::Belur42;
     std::filesystem::path dataDir = "data";
     std::filesystem::path smokePngPath = "renders/app_preview.png";
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--play-along") {
+        if (arg=="--preset" && i+1<argc) {
+            if (!parseTemplePreset(argv[++i],startPreset)) {
+                std::cerr << "Unknown temple preset.\n";
+                return 1;
+            }
+        } else if (arg=="--listener" && i+4<argc) {
+            positionOverride=true;
+            try {
+                auto number = [&]() {
+                    float value=std::stof(argv[++i]);
+                    if (!std::isfinite(value)) throw std::invalid_argument("Non-finite pose");
+                    return value;
+                };
+                customPose.pos.x=number();
+                customPose.pos.z=number();
+                customPose.yawRad=std::remainder(number(),360.f)*.01745329f;
+                angle=std::clamp(number()*.01745329f,-1.47f,1.47f);
+            } catch (const std::exception&) {
+                std::cerr << "Use --listener X Z yaw_degrees tilt_degrees\n";
+                return 1;
+            }
+        } else if (arg=="--map") {
+            map = true;
+        } else if (arg=="--no-ui") {
+            clean = true;
+        } else if (arg == "--play-along") {
             demo = playAlong = true;
         } else if (arg == "--demo") {
             demo = true;
@@ -59,15 +88,16 @@ int main(int argc, char** argv) {
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
 
-    // Initialize AudioEngine (default Belur 42 pillars, listener at center of 4 central pillars)
+    // Start at the chosen site with its own listener pose.
     AudioEngine engine;
-    if (!engine.initialize(TemplePresetId::Belur42, dataDir)) {
-        std::cerr << "Failed to load Belur JSON from " << dataDir << "\n";
+    if (!engine.initialize(startPreset, dataDir)) {
+        std::cerr << "Failed to load preset from " << dataDir << "\n";
         glfwDestroyWindow(window);
         glfwTerminate();
         return 1;
     }
 
+    if (positionOverride) engine.setListenerPose(customPose);
     TempleRenderer renderer;
     if (!renderer.initialize()) {
         std::cerr << "Failed to initialize TempleRenderer.\n";
@@ -78,7 +108,8 @@ int main(int argc, char** argv) {
     renderer.rebuildForTemple(engine.temple());
 
     UiState ui;
-    if (demo || studio) {
+    ui.currentPresetIdx = static_cast<int>(startPreset);
+    if ((demo || studio) && startPreset==TemplePresetId::Belur42) {
         loadExample(engine, ui, demo, playAlong);
         if (!ui.takeStatus.empty()) {
             std::cerr << ui.takeStatus << "\n";
@@ -91,7 +122,7 @@ int main(int argc, char** argv) {
         if (!engine.startRealtimeAudio(false)) ui.takeStatus = "Playback device unavailable.";
     } else {
         // Trigger central 4 pillars so the smoke-test screenshot shows active vertical waves & wavefronts
-        if (!demo) {
+        if (!demo && startPreset==TemplePresetId::Belur42) {
             for (int id = 39; id <= 42; ++id) engine.strikePillarById(id, 0.95f);
         }
         std::vector<float> warmup;
@@ -120,7 +151,9 @@ int main(int argc, char** argv) {
     ImGui_ImplOpenGL3_Init("#version 330");
 
     CameraState camera;
-    camera.walking = studio || demo;
+    camera.walking = studio || demo || startPreset!=TemplePresetId::Belur42;
+    camera.frame(startPreset,map);
+    if (positionOverride) { camera.tilt=angle; camera.walking=!map; }
     bool draggingOrbit = false;
     double lastMouseX = 0.0, lastMouseY = 0.0;
     double lastFrameTime = glfwGetTime();
@@ -142,10 +175,18 @@ int main(int argc, char** argv) {
 
         if (!io.WantTextInput) {
             if (ImGui::IsKeyPressed(ImGuiKey_F1,false)) ui.compact = !ui.compact;
-            if (ImGui::IsKeyPressed(ImGuiKey_F2,false)) camera.walking = !camera.walking;
+            if (ImGui::IsKeyPressed(ImGuiKey_F2,false)) {
+                if (camera.plan) camera.frame(engine.temple().presetId());
+                camera.walking = !camera.walking;
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_M,false)) {
+                camera.frame(engine.temple().presetId(),!camera.plan);
+                if (!camera.plan) camera.walking=true;
+            }
             if (ImGui::IsKeyPressed(ImGuiKey_Home,false)) {
                 engine.resetListenerToCenter4Pillars();
-                camera.tilt = .1f;
+                if (camera.plan) camera.walking=true;
+                camera.frame(engine.temple().presetId());
             }
         }
         auto pose = engine.listenerPose();
@@ -164,7 +205,7 @@ int main(int argc, char** argv) {
             double mx = 0.0, my = 0.0;
             glfwGetCursorPos(window, &mx, &my);
 
-            if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS) {
+            if (!camera.plan && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS) {
                 if (!draggingOrbit) {
                     draggingOrbit = true;
                     lastMouseX = mx;
@@ -177,7 +218,7 @@ int main(int argc, char** argv) {
                     } else {
                     camera.yaw += static_cast<float>(mx - lastMouseX) * 0.006f;
                     camera.pitch = std::clamp(camera.pitch + static_cast<float>(my - lastMouseY) * 0.006f,
-                                              0.05f, 1.50f);
+                                              0.05f, 1.569f);
                     }
                     lastMouseX = mx;
                     lastMouseY = my;
@@ -187,7 +228,7 @@ int main(int argc, char** argv) {
             }
 
             if (!camera.walking && io.MouseWheel != 0.0f) {
-                camera.distance = std::clamp(camera.distance - io.MouseWheel * 1.2f, 3.0f, 45.0f);
+                camera.distance = std::clamp(camera.distance - io.MouseWheel * 1.2f, 3.0f, 150.0f);
             }
 
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -205,6 +246,7 @@ int main(int argc, char** argv) {
                 } else {
                     int picked = renderer.pickPillar(mx, my, winW, winH, engine.temple(), camera);
                     if (picked >= 0) {
+                        if (engine.temple().presetId()!=TemplePresetId::Belur42) ui.padBank=picked/16;
                         engine.setSelectedPillarIndex(picked);
                         engine.strikePillarByIndex(picked, 0.90f);
                     }
@@ -224,13 +266,13 @@ int main(int argc, char** argv) {
                         engine.selectedPillarIndex(), camera);
 
         // Render Dear ImGui overlay
-        drawTempleUiPanels(engine, renderer, camera, telemetry, ui);
+        if (!clean || !smokeTestFrames) drawTempleUiPanels(engine, renderer, camera, telemetry, ui);
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
         ++framesRendered;
         if (smokeTestFrames > 0 && framesRendered >= smokeTestFrames) {
-            TempleRenderer::saveFramebufferPng(smokePngPath, fbW, fbH);
+            if (!TempleRenderer::saveFramebufferPng(smokePngPath, fbW, fbH)) return 1;
             glfwSwapBuffers(window);
             break;
         }

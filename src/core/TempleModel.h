@@ -7,6 +7,11 @@
 
 namespace temple {
 
+struct StandingStone {
+    Vec3 position;
+    float height, angle;
+};
+
 class TempleModel {
 public:
     TempleModel() = default;
@@ -19,6 +24,8 @@ public:
     const RoomGeometry& room() const { return room_; }
     const std::vector<PillarSpec>& pillars() const { return pillars_; }
     std::vector<PillarSpec>& pillarsMut() { return pillars_; }
+    const std::vector<StandingStone>& bluestones() const { return bluestones_; }
+    Vec3 walkablePosition(Vec3 p) const;
     const ListenerPose& defaultListener() const { return defaultListener_; }
 
     const PillarSpec* findPillarById(int id) const;
@@ -42,6 +49,7 @@ private:
     RoomGeometry room_;
     ListenerPose defaultListener_;
     std::vector<PillarSpec> pillars_;
+    std::vector<StandingStone> bluestones_;
 };
 
 } // namespace temple

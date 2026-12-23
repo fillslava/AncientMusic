@@ -83,6 +83,17 @@ void Sequencer::rebuildSchedule(double startTimeSec, const TempleModel& model) {
         double beat = 0.75;
         for (size_t i = 0; i < pillars.size(); ++i) {
             float hz = pillars[i].baseHzAt440;
+            const bool twin = model.presetId() == TemplePresetId::Halebidu125;
+            // Stagger the registers to avoid a 125-voice unison on every beat.
+            if (twin) {
+                const int stride = hz <= 370 ? 16 : hz < 466 ? 8 : hz < 520 ? 4 : hz < 800 ? 2 : 1;
+                const int phase = int(i % stride);
+                for (int step=phase; step<16; step+=stride) {
+                    schedule_.push_back({startTimeSec + .5*step*beat + (i/8 % 8)*.04,
+                                         static_cast<int>(i), .33f});
+                }
+                continue;
+            }
             int strideBeats = (hz < 105.0f) ? 8 : (hz < 130.0f ? 4 : (hz < 165.0f ? 2 : 1));
             for (int b = 0; b < 8; b += strideBeats) {
                 double jitter = static_cast<double>(i % 3) * 0.04;

@@ -1,5 +1,7 @@
 #include "render/TempleRenderer.h"
 #include "render/Shaders.h"
+#include "render/Architecture.h"
+#include "render/SiteShaders.h"
 #include "render/gl_loader.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -16,6 +18,39 @@ namespace temple {
 
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
+}
+
+void CameraState::frame(TemplePresetId site, bool map) {
+    plan = map;
+    yaw = 1.5708f;
+    target = {0,1.8f,0};
+    tilt = .10f;
+    pitch = .78f;
+    switch (site) {
+        case TemplePresetId::Halebidu125:
+            distance = 62; yaw = .95f; pitch = 1.02f; break;
+        case TemplePresetId::ElCastillo:
+            target = {32,7,0}; distance = 98; yaw = 2.53f; pitch = .45f; tilt = .24f; break;
+        case TemplePresetId::Stonehenge:
+            distance = 45; yaw = .29f; pitch = .52f; tilt = .16f; break;
+        case TemplePresetId::Suleymaniye:
+            distance = 89; target.y=7; pitch = .83f; tilt = .52f; break;
+        default:
+            distance=32; yaw=.65f; pitch=.48f; break;
+    }
+    if (map) {
+        walking = false;
+        pitch = 1.569f;
+        yaw = 1.5708f;
+        target = {0,0,0};
+        switch (site) {
+            case TemplePresetId::Belur42: distance=36; break;
+            case TemplePresetId::Halebidu125: distance=60; break;
+            case TemplePresetId::Stonehenge: distance=47; break;
+            case TemplePresetId::ElCastillo: distance=94; target.x=29; break;
+            case TemplePresetId::Suleymaniye: distance=91; break;
+        }
+    }
 }
 
 glm::vec3 CameraState::position() const {
@@ -36,7 +71,12 @@ glm::mat4 CameraState::viewMatrix() const {
 }
 
 glm::mat4 CameraState::projMatrix(float aspect) const {
-    return glm::perspective(glm::radians(walking ? 74.f : fovDeg), std::max(0.1f, aspect), 0.1f, 200.0f);
+    if (plan && !walking) {
+        float h=distance*.43f*std::max(1.f,1.25f/std::max(.1f,aspect));
+        float w=h*aspect;
+        return glm::ortho(-w,w,-h,h,.06f,490.f);
+    }
+    return glm::perspective(glm::radians(walking ? 74.f : fovDeg), std::max(0.1f, aspect), 0.06f, 490.0f);
 }
 
 TempleRenderer::~TempleRenderer() {
@@ -85,6 +125,7 @@ bool TempleRenderer::initialize() {
         return false;
     }
 
+    siteProg_ = compileProgram(shaders::kSiteVert, shaders::kSiteFrag);
     hallProg_ = compileProgram(shaders::kHallVert, shaders::kHallFrag);
     pillarProg_ = compileProgram(shaders::kPillarVert, shaders::kPillarFrag);
     basicProg_ = compileProgram(shaders::kBasicVert, shaders::kBasicFrag);
@@ -102,7 +143,7 @@ bool TempleRenderer::initialize() {
 
     ringLineMesh_ = buildUnitRingLine(64);
     ribbonMesh_ = buildVerticalRibbonMesh();
-    return hallProg_ != 0 && pillarProg_ != 0 && basicProg_ != 0;
+    return siteProg_ != 0 && hallProg_ != 0 && pillarProg_ != 0 && basicProg_ != 0;
 }
 
 void TempleRenderer::destroyMeshes() {
@@ -114,8 +155,7 @@ void TempleRenderer::destroyMeshes() {
     };
     for (auto& m : pillarMeshes_) freeMesh(m);
     pillarMeshes_.clear();
-    freeMesh(floorGridMesh_);
-    freeMesh(domeMesh_);
+    freeMesh(siteMesh_);
 }
 
 void TempleRenderer::shutdown() {
@@ -129,18 +169,22 @@ void TempleRenderer::shutdown() {
     freeMesh(ringLineMesh_);
     freeMesh(ribbonMesh_);
     if (waveTex_) { glDeleteTextures(1, &waveTex_); waveTex_ = 0; }
+    if (siteProg_) { glx::glDeleteProgram(siteProg_); siteProg_ = 0; }
     if (hallProg_) { glx::glDeleteProgram(hallProg_); hallProg_ = 0; }
     if (pillarProg_) { glx::glDeleteProgram(pillarProg_); pillarProg_ = 0; }
     if (basicProg_) { glx::glDeleteProgram(basicProg_); basicProg_ = 0; }
 }
 
-TempleRenderer::MeshGpu TempleRenderer::buildPillarMesh(const PillarSpec& spec, bool belur) {
+TempleRenderer::MeshGpu TempleRenderer::buildPillarMesh(const PillarSpec& spec, TemplePresetId site) {
+    const bool hoysala = site==TemplePresetId::Belur42 || site==TemplePresetId::Halebidu125;
+    const bool sarsen = site==TemplePresetId::Stonehenge;
     // A profile independent of the 64 audio tiers lets thin fillets cast crisp highlights.
     struct Course { float h, r; int sides; };
     std::vector<Course> profile;
     const bool central = spec.ring == 4;
     int shaft = central ? 0 : (spec.symmetryFold >= 16 ? -16 : spec.symmetryFold);
-    if (belur) {
+    if (hoysala) {
+        if (site==TemplePresetId::Halebidu125 && spec.symmetryFold==16) shaft=8;
         profile = {{0,1.46f,4},{.028f,1.46f,4},{.035f,1.38f,4},{.045f,1.38f,4},
             {.051f,1.23f,4},{.066f,1.31f,4},{.074f,1.31f,4},{.083f,1.14f,4},
             {.095f,1.14f,4},{.106f,1.04f,4},{.22f,1.04f,4},{.228f,1.14f,4},
@@ -170,22 +214,43 @@ TempleRenderer::MeshGpu TempleRenderer::buildPillarMesh(const PillarSpec& spec, 
             {.874f,1.33f,0},{.88f,1.13f,0},{.892f,1.12f,-16},{.927f,1.51f,-16},
             {.936f,1.54f,8},{.942f,1.54f,8},{.95f,1.36f,4},{.972f,1.64f,4},
             {.986f,1.64f,4},{.99f,1.74f,4},{1.f,1.74f,4},{1.f,0.f,4}});
+    } else if (sarsen) {
+        profile={{0,1.03f,4},{.09f,1.04f,4},{.36f,1,4},{.66f,1.01f,4},
+                 {.88f,.95f,4},{.976f,.96f,4},{1,.82f,4},{1,0,4}};
+    } else if (site==TemplePresetId::ElCastillo) {
+        profile={{0,1.55f,4},{.16f,1.55f,4},{.17f,1.35f,4},{.29f,1.35f,4},
+            {.31f,1.07f,4},{.76f,.91f,4},{.78f,1.18f,4},{.85f,1.18f,4},
+            {.86f,1.28f,4},{.99f,1.28f,4},{1,1.22f,4},{1,0,4}};
     } else {
-        for(int i=0;i<kVerticalTiers;++i)
-            profile.push_back({float(i)/(kVerticalTiers-1), spec.profileRadius[i]/spec.baseRadiusM, shaft});
-        profile.push_back({1.f,0.f,shaft});
+        const int shape = central ? 8 : spec.id==17 ? 4 : 0;
+        profile={{0,1.31f,4},{.035f,1.31f,4},{.04f,1.19f,4},{.055f,1.19f,4},
+            {.071f,1.05f,shape},{.085f,1.12f,shape},{.096f,1,shape},{.878f,.91f,shape},
+            {.886f,1,shape},{.895f,.98f,shape},{.912f,.98f,-16},{.967f,1.27f,-16},
+            {.976f,1.32f,4},{1,1.32f,4},{1,0,4}};
     }
     struct Vert { float px, py, pz, nx, ny, nz, hNorm; };
     std::vector<Vert> verts;
     std::vector<unsigned int> indices;
-    const int steps = belur ? 128 : 64;
+    const int steps = site==TemplePresetId::Belur42 ? 128 : sarsen ? 32 : 64;
+    float orientation = 0;
+    if (sarsen) orientation = central ? kPi+((spec.id-31)/2-2)*.34f*kPi
+                                      : std::atan2(spec.position.z,spec.position.x);
     auto point = [&](Course c, float a) {
         float r = spec.baseRadiusM*c.r;
         if (c.sides > 0) {
             const float arc = 2*kPi/c.sides;
             r /= std::cos(std::remainder(a,arc));
         } else if (c.sides < 0) r *= .95f+.075f*std::cos(a*c.sides);
-        return glm::vec3(r*std::cos(a), spec.heightM*c.h, r*std::sin(a));
+        float x=r*std::cos(a), z=r*std::sin(a);
+        if (sarsen) {
+            float seed=std::sin(5*a+spec.id*17.f+c.h*8);
+            x*=.78f+.054f*seed;
+            z*=1.43f+.089f*seed;
+            return glm::vec3(x*std::cos(orientation)-z*std::sin(orientation),spec.heightM*c.h,
+                             x*std::sin(orientation)+z*std::cos(orientation));
+        }
+        if (site==TemplePresetId::Suleymaniye && spec.id==17) x*=.54f;
+        return glm::vec3(x,spec.heightM*c.h,z);
     };
     for(size_t j=1;j<profile.size();++j) {
         const auto lower=profile[j-1], upper=profile[j];
@@ -246,77 +311,6 @@ TempleRenderer::MeshGpu TempleRenderer::buildUnitRingLine(int segments) {
     return m;
 }
 
-TempleRenderer::MeshGpu TempleRenderer::buildFloorGrid(float halfSize) {
-    // A stone surface just below the grid keeps the lines free of depth fighting.
-    std::vector<float> pts{
-        -halfSize, -0.01f, -halfSize,   halfSize, -0.01f, -halfSize,
-        -halfSize, -0.01f,  halfSize,   halfSize, -0.01f,  halfSize
-    };
-    const float step = 2.0f;
-    const float extent = std::floor(halfSize / step) * step;
-    for (float v = -extent; v <= extent; v += step) {
-        pts.push_back(-halfSize); pts.push_back(0.0f); pts.push_back(v);
-        pts.push_back( halfSize); pts.push_back(0.0f); pts.push_back(v);
-        pts.push_back(v); pts.push_back(0.0f); pts.push_back(-halfSize);
-        pts.push_back(v); pts.push_back(0.0f); pts.push_back( halfSize);
-    }
-    MeshGpu m;
-    glx::glGenVertexArrays(1, &m.vao);
-    glx::glGenBuffers(1, &m.vbo);
-    glx::glBindVertexArray(m.vao);
-    glx::glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
-    glx::glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(pts.size() * sizeof(float)), pts.data(), GL_STATIC_DRAW);
-    glx::glEnableVertexAttribArray(0);
-    glx::glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
-    glx::glBindVertexArray(0);
-    m.vertexCount = static_cast<int>(pts.size() / 3);
-    return m;
-}
-
-TempleRenderer::MeshGpu TempleRenderer::buildDomeWireframe(float radius, float depth) {
-    std::vector<float> pts;
-    const int meridians = 16;
-    const int parallels = 16;
-    for (int m = 0; m < meridians; ++m) {
-        float phi = (static_cast<float>(m) / static_cast<float>(meridians)) * 2.0f * kPi;
-        for (int p = 0; p < parallels; ++p) {
-            float t0 = static_cast<float>(p) / static_cast<float>(parallels) * (kPi * 0.5f);
-            float t1 = static_cast<float>(p + 1) / static_cast<float>(parallels) * (kPi * 0.5f);
-            pts.push_back(radius * std::cos(t0) * std::cos(phi));
-            pts.push_back(depth * std::sin(t0));
-            pts.push_back(radius * std::cos(t0) * std::sin(phi));
-
-            pts.push_back(radius * std::cos(t1) * std::cos(phi));
-            pts.push_back(depth * std::sin(t1));
-            pts.push_back(radius * std::cos(t1) * std::sin(phi));
-        }
-    }
-    // A continuous spring line and two fine latitude rings tie the ribs together.
-    constexpr int segments = meridians * 4;
-    for (int p : {0, 5, 10}) {
-        float t = static_cast<float>(p) / parallels * (kPi * 0.5f);
-        float r = radius * std::cos(t);
-        float y = depth * std::sin(t);
-        for (int s = 0; s < segments; ++s) {
-            float a = static_cast<float>(s) / segments * 2.0f * kPi;
-            float b = static_cast<float>(s + 1) / segments * 2.0f * kPi;
-            pts.insert(pts.end(), {r * std::cos(a), y, r * std::sin(a),
-                                   r * std::cos(b), y, r * std::sin(b)});
-        }
-    }
-    MeshGpu m;
-    glx::glGenVertexArrays(1, &m.vao);
-    glx::glGenBuffers(1, &m.vbo);
-    glx::glBindVertexArray(m.vao);
-    glx::glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
-    glx::glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(pts.size() * sizeof(float)), pts.data(), GL_STATIC_DRAW);
-    glx::glEnableVertexAttribArray(0);
-    glx::glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
-    glx::glBindVertexArray(0);
-    m.vertexCount = static_cast<int>(pts.size() / 3);
-    return m;
-}
-
 TempleRenderer::MeshGpu TempleRenderer::buildVerticalRibbonMesh() {
     // Dynamic line strip for the selected pillar's vertical sound-wave curve
     std::vector<float> pts(kVerticalTiers * 3, 0.0f);
@@ -338,14 +332,22 @@ void TempleRenderer::rebuildForTemple(const TempleModel& temple) {
     const auto& pillars = temple.pillars();
     pillarMeshes_.reserve(pillars.size());
     for (const auto& p : pillars) {
-        pillarMeshes_.push_back(buildPillarMesh(p, temple.presetId() == TemplePresetId::Belur42));
+        pillarMeshes_.push_back(buildPillarMesh(p, temple.presetId()));
     }
-    float halfSpan = std::max(temple.room().lengthM, temple.room().widthM) * 0.55f;
-    floorGridMesh_ = buildFloorGrid(std::clamp(halfSpan, 14.0f, 34.0f));
-    if (temple.room().hasDome) {
-        domeMesh_ = buildDomeWireframe(std::max(1.5f, temple.room().domeRadiusM),
-                                       std::max(1.2f, temple.room().domeDepthM));
-    }
+    auto site = buildArchitecture(temple);
+    cutawayCount_ = site.cutawayCount;
+    if (site.vertices.empty()) return;
+    siteMesh_.vertexCount = static_cast<int>(site.vertices.size());
+    glx::glGenVertexArrays(1,&siteMesh_.vao);
+    glx::glGenBuffers(1,&siteMesh_.vbo);
+    glx::glBindVertexArray(siteMesh_.vao);
+    glx::glBindBuffer(GL_ARRAY_BUFFER,siteMesh_.vbo);
+    glx::glBufferData(GL_ARRAY_BUFFER,site.vertices.size()*sizeof(SiteVertex),site.vertices.data(),GL_STATIC_DRAW);
+    for (int i=0;i<3;++i) glx::glEnableVertexAttribArray(i);
+    glx::glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(SiteVertex),nullptr);
+    glx::glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(SiteVertex),reinterpret_cast<void*>(offsetof(SiteVertex,normal)));
+    glx::glVertexAttribPointer(2,1,GL_FLOAT,GL_FALSE,sizeof(SiteVertex),reinterpret_cast<void*>(offsetof(SiteVertex,material)));
+    glx::glBindVertexArray(0);
 }
 
 void TempleRenderer::render(int fbWidth,
@@ -379,7 +381,7 @@ void TempleRenderer::render(int fbWidth,
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kVerticalTiers, static_cast<GLsizei>(numPillars),
                     GL_RED, GL_FLOAT, waveTexBuffer_.data());
 
-    // 2. Render stone floor grid, central dome wireframe, and listener marker
+    // 2. Draw the site and listener marker
     glx::glUseProgram(basicProg_);
     GLint locVP = glx::glGetUniformLocation(basicProg_, "uViewProj");
     GLint locModel = glx::glGetUniformLocation(basicProg_, "uModel");
@@ -397,26 +399,29 @@ void TempleRenderer::render(int fbWidth,
             const auto& p=temple.pillars()[i];
             glx::glUniform3f(base+static_cast<GLint>(i),p.position.x,p.position.z,p.baseRadiusM);
         }
-        glx::glBindVertexArray(floorGridMesh_.vao);
+        glx::glBindVertexArray(ringLineMesh_.vao);
         glDrawArrays(GL_TRIANGLES, 0, camera.walking ? 36 : 6);
         glx::glUseProgram(basicProg_);
     } else {
-    glx::glBindVertexArray(floorGridMesh_.vao);
-    glx::glUniform4f(locColor, 0.13f, 0.115f, 0.14f, 1.0f);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glx::glUniform4f(locColor, 0.36f, 0.34f, 0.38f, 0.38f);
-    glDrawArrays(GL_LINES, 4, floorGridMesh_.vertexCount - 4);
-
-    // Central lotus dome wireframe above the 4 central pillars
-    if (domeMesh_.vertexCount > 0) {
-        const auto& dc = temple.room().domeCenter;
-        glm::mat4 domeM = glm::translate(glm::mat4(1.0f), glm::vec3(dc.x, dc.y, dc.z));
-        glx::glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(domeM));
-        glx::glUniform4f(locColor, 0.96f, 0.71f, 0.38f, 0.39f);
-        glx::glBindVertexArray(domeMesh_.vao);
-        glDrawArrays(GL_LINES, 0, domeMesh_.vertexCount);
-    }
-
+        glx::glUseProgram(siteProg_);
+        glx::glUniformMatrix4fv(glx::glGetUniformLocation(siteProg_,"vp"),1,GL_FALSE,glm::value_ptr(vp));
+        glx::glUniform3f(glx::glGetUniformLocation(siteProg_,"eye"),camPos.x,camPos.y,camPos.z);
+        glx::glUniform1i(glx::glGetUniformLocation(siteProg_,"site"),static_cast<int>(temple.presetId()));
+        const int extras=std::min(int(kMaxPillars-numPillars),int(temple.bluestones().size()));
+        glx::glUniform1i(glx::glGetUniformLocation(siteProg_,"count"),static_cast<int>(numPillars)+extras);
+        GLint base=glx::glGetUniformLocation(siteProg_,"posts[0]");
+        for (size_t i=0;i<numPillars;++i) {
+            const auto& p=temple.pillars()[i];
+            glx::glUniform4f(base+static_cast<GLint>(i),p.position.x,p.position.z,p.baseRadiusM,p.heightM);
+        }
+        for (int j=0;j<extras;++j) {
+            const auto& s=temple.bluestones()[j];
+            glx::glUniform4f(base+static_cast<GLint>(numPillars)+j,s.position.x,s.position.z,.4f,s.height);
+        }
+        glx::glBindVertexArray(siteMesh_.vao);
+        bool showRoof = camera.walking || (temple.presetId()==TemplePresetId::Stonehenge && camera.pitch<1.38f);
+        glDrawArrays(GL_TRIANGLES,0,showRoof ? siteMesh_.vertexCount : cutawayCount_);
+        glx::glUseProgram(basicProg_);
     }
 
     // Listener / Singer avatar ring at chosen 3D temple position (default: center of 4 pillars)
@@ -453,6 +458,7 @@ void TempleRenderer::render(int fbWidth,
 
     // 4. Render all 3D Temple Pillars with live vertical sound-wave displacement & glow
     glx::glUseProgram(pillarProg_);
+    glx::glUniform1i(glx::glGetUniformLocation(pillarProg_,"uSite"), static_cast<int>(temple.presetId()));
     glx::glUniformMatrix4fv(glx::glGetUniformLocation(pillarProg_, "uViewProj"), 1, GL_FALSE, glm::value_ptr(vp));
     glx::glUniform3f(glx::glGetUniformLocation(pillarProg_, "uCameraPos"), camPos.x, camPos.y, camPos.z);
     glx::glUniform1i(glx::glGetUniformLocation(pillarProg_, "uWaveTex"), 0);
@@ -547,6 +553,14 @@ int TempleRenderer::pickPillar(double mouseX, double mouseY, int winW, int winH,
         glm::vec2 oc(ro.x - pillars[i].position.x, ro.z - pillars[i].position.z);
         glm::vec2 d(rd.x, rd.z);
         float a = glm::dot(d, d);
+        if (rd.y < -.001f) {
+            float t=(pillars[i].heightM-ro.y)/rd.y;
+            float radius=pillars[i].baseRadiusM*1.72f;
+            if (t>0 && t<bestT && glm::length(oc+d*t)<radius) {
+                bestT=t;
+                bestIdx=static_cast<int>(i);
+            }
+        }
         if (a < 1e-6f) continue;
         float b = 2.0f * glm::dot(oc, d);
         float r = pillars[i].baseRadiusM * 1.35f;
@@ -582,7 +596,7 @@ bool TempleRenderer::pickFloorPoint(double mouseX, double mouseY, int winW, int 
     float t = -ro.y / rd.y;
     if (t <= 0.0f) return false;
     glm::vec3 hit = ro + t * rd;
-    outPoint = {std::clamp(hit.x, -25.0f, 25.0f), 1.6f, std::clamp(hit.z, -25.0f, 25.0f)};
+    outPoint = {hit.x, 1.6f, hit.z};
     return true;
 }
 

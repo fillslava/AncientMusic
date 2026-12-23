@@ -160,6 +160,21 @@ uniform vec3 uCameraPos;
 uniform vec3 uBaseColor;
 uniform float uEnvelope;
 uniform float uSelected;
+uniform int uSite;
+float rockHash(vec3 p) {
+    vec3 a=fract(p*vec3(.1031,.1030,.0973));
+    a+=dot(a,a.yzx+33.33);
+    return fract((a.x+a.y)*a.z);
+}
+float rockNoise(vec3 p) {
+    vec3 q=floor(p), t=fract(p);
+    t=t*t*(3.-2.*t);
+    vec3 u=vec3(1,0,0),v=u.zxy,w=u.yzx;
+    return mix(mix(mix(rockHash(q),rockHash(q+u),t.x),
+                   mix(rockHash(q+v),rockHash(q+u+v),t.x),t.y),
+               mix(mix(rockHash(q+w),rockHash(q+w+u),t.x),
+                   mix(rockHash(q+w+v),rockHash(q+1.),t.x),t.y),t.z);
+}
 uniform float uSympathetic;
 
 out vec4 FragColor;
@@ -194,6 +209,26 @@ void main() {
     stone *= mix(.35,1.,smoothstep(.0,.13,vHeightNorm))*(1.-.38*smoothstep(.78,1.,vHeightNorm));
     stone=mix(stone,vec3(.49,.365,.238),1.-exp(-.027*distance(uCameraPos,vWorldPos)));
 
+    if(uSite>=2) {
+        float daylight=max(0.,dot(N,normalize(vec3(-.65,1.,.95))));
+        vec3 base=vec3(.76,.67,.53);
+        if(uSite==3) {
+            float grain3=.43*rockNoise(vWorldPos*1.5)+.28*rockNoise(vWorldPos*5.7)
+                        +.18*rockNoise(vWorldPos*18.)+.11*rockNoise(vWorldPos*68.);
+            base=vec3(.547,.51,.444)*(.3+1.35*grain3);
+            base+=vec3(.17,.18,.07)*smoothstep(.59,.7,grain3);
+            veins=0.;
+        } else if(uSite==4) {
+            base=mix(vec3(.81,.758,.668),vec3(.42,.255,.19),.5*polish);
+            if(abs(vHeightNorm-.088)<.005 || abs(vHeightNorm-.889)<.005) base=vec3(.71,.43,.14);
+        }
+        if(uSite==4) veins*=.24;
+        stone=base*(vec3(.54,.56,.63)+vec3(.64,.565,.44)*daylight)*(.83+.25*grain+.047*veins);
+        stone*=mix(.53,1.,smoothstep(0.,.39,vWorldPos.y));
+        stone=mix(stone,vec3(.89,.84,.72),1.-exp(-.005*distance(uCameraPos,vWorldPos)));
+    }
+    if(uCameraPos.y>12. && uSite==1)
+        stone=mix(stone,uBaseColor*(.46+.47*max(N.y,0.)),.75);
     // Keep selection and sympathetic cues on the edges, clear of the wave peaks.
     stone += (uSelected * vec3(1.0, 0.78, 0.28) + uSympathetic * vec3(0.15, 1.0, 0.62))
            * (0.065 + 0.54 * grazing * grazing);
@@ -234,7 +269,7 @@ uniform vec4 uColor;
 out vec4 FragColor;
 void main() {
     float distSq = dot(vWorldPos.xz, vWorldPos.xz);
-    float fade = max(0.15, 1.0 / (1.0 + 0.005 * distSq));
+    float fade = max(0.67, 1.0 / (1.0 + 0.001 * distSq));
     FragColor = vec4(uColor.rgb * fade, uColor.a);
 }
 )";

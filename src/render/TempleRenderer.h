@@ -17,9 +17,11 @@ struct CameraState {
     float pitch = 0.48f;
     float fovDeg = 48.0f;
     bool walking = false;
+    bool plan = false;
     float tilt = .10f;
     ListenerPose ears{};
 
+    void frame(TemplePresetId site, bool map = false);
     glm::vec3 position() const;
     glm::mat4 viewMatrix() const;
     glm::mat4 projMatrix(float aspect) const;
@@ -63,14 +65,13 @@ private:
     };
 
     void destroyMeshes();
-    MeshGpu buildPillarMesh(const PillarSpec& spec, bool belur);
+    MeshGpu buildPillarMesh(const PillarSpec& spec, TemplePresetId site);
     MeshGpu buildUnitRingLine(int segments);
-    MeshGpu buildFloorGrid(float halfSize);
-    MeshGpu buildDomeWireframe(float radius, float depth);
     MeshGpu buildVerticalRibbonMesh();
 
     unsigned int compileProgram(const char* vsSrc, const char* fsSrc);
 
+    unsigned int siteProg_ = 0;
     unsigned int hallProg_ = 0;
     unsigned int pillarProg_ = 0;
     unsigned int basicProg_ = 0;
@@ -78,8 +79,8 @@ private:
 
     std::vector<MeshGpu> pillarMeshes_;
     MeshGpu ringLineMesh_{};
-    MeshGpu floorGridMesh_{};
-    MeshGpu domeMesh_{};
+    MeshGpu siteMesh_{};
+    int cutawayCount_ = 0;
     MeshGpu ribbonMesh_{};
     std::vector<float> waveTexBuffer_;
 };

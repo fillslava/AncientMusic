@@ -30,6 +30,28 @@ Choose your microphone as the Windows default input. Put on headphones, start at
 2. Turn **Room reflections** off to compare. At full voice mix the monitor goes quiet. Turn the room back on, face a nearby wall and repeat. Try **Early echoes** at 0.45, **Temple Reverb Wet** at 0.61, and **Stone RT60 Scale** at 1.38. The target time is a model setting. Decay varies with position and frequency.
 3. Enable pillar excitation again. Hum near a tuned pitch until you hear a second tone bloom. Use **Synthetic AUM Chant** to try this with the mic off. **Record take** captures the stereo mix with any active mic. Press **Space** to silence playback and turn off the microphone. Click **Save take** to finish recording.
 
+## Four more places to play
+
+Select **Temple** in the left panel. Press **M** to see all playable positions. Gold marks the selected voice and green marks your ears. Hover for a name and pitch. Click to strike or **Shift-click** to move. Press **M** to return to eye level. Selecting a column also opens its keyboard bank in the four additional presets. Use **Prev** and **Next** to browse the rest. The last bank in Halebidu covers IDs 113–125.
+
+### Halebidu
+
+Start in **South hall**. Tap **Q W** on the first bank, then **E R**. All four notes have the same tuning. The second pair should sound farther away. Move to **North hall** and repeat. Try **S Nandi** and **N Nandi** for the views from the pavilions. Try the **Gamelan Layers** pattern at low volume to hear different registers enter at different rates.
+
+The [UNESCO nomination dossier](https://whc.unesco.org/document/192643j#page=94) describes the two shrines and their eastern Nandi pavilions. The [project inventory](../data/temples.json) provides the musical counts. We placed four grand columns around each of the two domes, 15 fluted and seven stepped columns in the aisles, 40 around the outer benches and six at the niches. The pavilions add 30 south and 19 north. Each of the 125 has its own sound source and wave display. IDs 1–24 retain the earlier pitch assignments. The positions, carvings, Nandi figures and pitch distribution are artistic estimates. Each dome has a separate reflected sound path.
+
+### El Castillo
+
+The 13 playable altars form a musical circle in front of the pyramid. Play a short strike, wait, then repeat closer to the stairs. The stair echo follows your distance from the steps. Switch off **El Castillo 91-Step Bragg Chirp** to compare. The nine terraces, four stairways and summit temple draw on the [INAH site description](https://lugares.inah.gob.mx/en/node/4335). The altar circle is an instrument design. The walkable area is the plaza.
+
+### Stonehenge
+
+Choose **Approach**, then walk toward the taller pairs. Strike an outer upright and an inner upright. The model shows a reconstructed complete ring with lintels, five pairs of larger stones and two settings of smaller bluestones. The 30 outer and ten inner sarsen uprights are playable. The layout draws on [English Heritage’s description](https://www.english-heritage.org.uk/visit/places/stonehenge/history-and-stories/history/description/).
+
+### Süleymaniye
+
+Choose **Dome** to look up, then **Arcade** to listen from the side. Try the four low piers against the higher voices assigned to the side columns and mihrab. Pause after a note to hear the long return. The central dome, two half-domes, lateral domes and great arches draw on [Archnet’s account of the mosque](https://next.archnet.org/sites/2024). The decoration and placement of the 17 musical voices are interpretive.
+
 ## What the simulation models
 
 The four turned columns and varied outer shafts draw on the [Mysore archaeological report](https://pa-sankar.github.io/Articles/articles/MAR_029/report.html), [UNESCO’s architectural description](https://whc.unesco.org/document/198086#page=70) and [photographs of the hall](https://yatrikaone.com/india-2/belur-halebidu/belur-chennakeshava-temple-navaranga/). The ceiling takes cues from the [ceiling plan](https://whc.unesco.org/document/195264#page=52). The column positions follow the musical layout. Profiles, screen patterns and lighting are artistic approximations.

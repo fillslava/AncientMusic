@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(AncientTempleSynth VERSION 0.1.0 LANGUAGES C CXX)
+project(AncientTempleSynth VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -111,6 +111,7 @@ endif()
 # ==============================================================================
 add_executable(temple_app
     src/render/TempleRenderer.cpp
+    src/render/Architecture.cpp
     src/app/UiPanels.cpp
     src/app/Performance.cpp
     src/app/main_app.cpp

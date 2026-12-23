@@ -78,6 +78,7 @@ bool AudioEngine::loadTemplePreset(TemplePresetId preset) {
     }
 
     temple_ = std::move(model);
+    setSyntheticVocal(false);
     listenerTarget_ = listener_ = temple_.defaultListener();
     moveRemaining_ = 0;
     score_ = {};
@@ -125,7 +126,7 @@ bool AudioEngine::loadTemplePreset(TemplePresetId preset) {
     {
         std::lock_guard<std::mutex> lock(telemetryMutex_);
         telemetry_ = {};
-        telemetry_.activeWavefronts.reserve(65);
+        telemetry_.activeWavefronts.reserve(kMaxPillars+1);
         telemetry_.sympatheticallyExcitedPillars.reserve(pillars.size());
         telemetry_.listener = listener_;
         telemetry_.pillarEnvelopes.assign(pillars.size(), 0.0f);
@@ -345,24 +346,8 @@ void AudioEngine::setListenerPose(const ListenerPose& pose) {
     Command c;
     c.type = Command::Type::SetListener;
     c.pose = pose;
-    const auto& room = temple_.room();
-    auto& p = c.pose.pos;
-    const float x = .5f * room.lengthM - .22f, z = .5f * room.widthM - .22f;
-    p.x = std::clamp(p.x, -x, x);
-    p.z = std::clamp(p.z, -z, z);
-    p.y = std::clamp(p.y, .35f, room.heightM - .25f);
+    c.pose.pos = temple_.walkablePosition(pose.pos);
     c.pose.yawRad = std::remainder(pose.yawRad, 6.283185307f);
-    if (temple_.presetId() == TemplePresetId::Belur42) {
-        for (const auto& col : temple_.pillars()) {
-            float dx = p.x - col.position.x, dz = p.z - col.position.z;
-            float d = std::hypot(dx, dz);
-            const float radius = 1.48f * col.baseRadiusM + .15f;
-            if (d >= radius) continue;
-            if (d < .0001f) { dx = 1.f; dz = 0.f; d = 1.f; }
-            p.x = std::clamp(col.position.x + dx * radius / d, -x, x);
-            p.z = std::clamp(col.position.z + dz * radius / d, -z, z);
-        }
-    }
     pushCommand(c);
 }
 
@@ -475,7 +460,7 @@ void AudioEngine::recordWavefront(const Vec3& origin, float freqHz, float amp, i
     int idx = temple_.findPillarIndexById(pillarId);
     if (idx >= 0 && idx < kMaxPillars) pendingPulses_[idx] += amp;
     telemetry_.activeWavefronts.push_back({origin, audioTimeSec_, freqHz, amp, pillarId});
-    if (telemetry_.activeWavefronts.size() > 64) {
+    if (telemetry_.activeWavefronts.size() > kMaxPillars) {
         telemetry_.activeWavefronts.erase(telemetry_.activeWavefronts.begin());
     }
 }
@@ -526,7 +511,7 @@ void AudioEngine::renderFramesInternal(const float* micIn, float* stereoOut, uin
                 temple_,
                 [this](int idx, float vel) { strikeNow(idx, vel); },
                 [this](const Vec3& newPos) {
-                    listener_.pos = newPos;
+                    listener_.pos = temple_.walkablePosition(newPos);
                 });
         }
 
@@ -579,7 +564,7 @@ void AudioEngine::renderFramesInternal(const float* micIn, float* stereoOut, uin
             if (active) propagationTail_[i] = sampleRate_ * 2 / 5 + 64;
             else --propagationTail_[i];
             Vec3 source = pillars[i].position;
-            source.y += 1.6f;
+            source.y += std::min(1.6f, pillars[i].heightM*.85f);
             acoustics_.feedSourceSample(i, s, source, listener_, dirL, dirR, sendL, sendR);
         }
 

@@ -15,6 +15,8 @@ struct ScheduledStrike {
 
 class Sequencer {
 public:
+    // Reserve once. Schedules are rebuilt on the audio thread.
+    Sequencer() { schedule_.reserve(2048); }
     void setMode(SequenceMode mode, const TempleModel& model, float staggerSec = 0.10f);
     SequenceMode mode() const { return mode_; }
     float staggerSec() const { return staggerSec_; }
@@ -35,6 +37,7 @@ private:
     SequenceMode mode_ = SequenceMode::Manual;
     float staggerSec_ = 0.10f;
     bool running_ = false;
+    bool resume_ = false; // Keep the place in the cycle after a timing change
     double cycleStartSec_ = 0.0;
     double cycleDurationSec_ = 8.0;
     size_t nextEventIdx_ = 0;

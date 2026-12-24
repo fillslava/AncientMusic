@@ -1,0 +1,19 @@
+{
+  "patch": 1,
+  "name": "Solstice",
+  "note": "One slow hand moves around the thirty sarsens. The five trilithons keep the hours.",
+  "temple": "stonehenge",
+  "listener": [9, 0, 180],
+  "tuning": {"scale": "minor_pent", "root": "E"},
+  "instruments": {"all": "modal_bell", "temple_drum": [31, 36], "rubbed_stone": [33, 38]},
+  "voice": {"stone_morph": 0.8, "hardness": 0.35, "shimmer": 0.45, "decay_scale": 1.5},
+  "tempo": {"bpm": 60},
+  "play": true,
+  "seed": 30,
+  "reader": {"mode": "radar", "beats": 30, "arms": 1, "snap": 1, "density": 2, "level": 0.55, "rings": [1]},
+  "grid": [
+    {"pillar": 31, "steps": "X...............x..............."},
+    {"pillar": 33, "steps": "...............o"}
+  ],
+  "drone": {"on": false, "level": 0.3}
+}

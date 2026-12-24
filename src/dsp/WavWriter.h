@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -45,7 +46,7 @@ inline bool writeStereoWav16(const std::filesystem::path& path,
     std::vector<int16_t> pcm(interleavedStereo.size());
     for (size_t i = 0; i < interleavedStereo.size(); ++i) {
         float s = std::clamp(interleavedStereo[i], -1.0f, 1.0f);
-        pcm[i] = static_cast<int16_t>(s * 32767.0f);
+        pcm[i] = static_cast<int16_t>(std::lround(s * 32767.0f)); // Truncation would add distortion to quiet tails
     }
     out.write(reinterpret_cast<const char*>(pcm.data()), dataSize);
     out.close();

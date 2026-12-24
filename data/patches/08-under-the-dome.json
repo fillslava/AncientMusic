@@ -1,0 +1,16 @@
+{
+  "patch": 1,
+  "name": "Under the Dome",
+  "note": "Slow flutes around the dome of the Suleymaniye. Long echoes do most of the work.",
+  "temple": "suleymaniye",
+  "listener": [-6, 0, 0],
+  "tuning": {"scale": "bhairav", "root": "D"},
+  "instruments": {"all": "modal_bell", "breath_drone": ["ring 4"]},
+  "voice": {"stone_morph": 0.1, "hardness": 0.2, "shimmer": 0.6, "decay_scale": 1.8, "flute_octave_shift": 0},
+  "tempo": {"bpm": 50},
+  "play": true,
+  "seed": 17,
+  "reader": {"mode": "sweep", "beats": 32, "angle_deg": 0, "snap": 1, "density": 1, "chance": 0.85, "level": 0.36},
+  "drone": {"on": true, "level": 0.42},
+  "room": {"reverb_wet": 0.7, "clay_jars": true}
+}

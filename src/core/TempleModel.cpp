@@ -1,14 +1,28 @@
 #include "core/TempleModel.h"
+#include "core/TuningSystem.h"
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <nlohmann/json.hpp>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace temple {
 
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
+
+std::filesystem::path executableDir() {
+#ifdef _WIN32
+    wchar_t file[32768];
+    DWORD length = GetModuleFileNameW(nullptr, file, DWORD(std::size(file)));
+    if (length && length < std::size(file)) return std::filesystem::path(file).parent_path();
+#endif
+    return {};
+}
 } // namespace
 
 std::filesystem::path TempleModel::resolveDataDir(const std::filesystem::path& hint) {
@@ -17,7 +31,8 @@ std::filesystem::path TempleModel::resolveDataDir(const std::filesystem::path& h
         hint,
         fs::current_path() / "data",
         fs::current_path().parent_path() / "data",
-        fs::path("E:/AI/AncientMusic/data")
+        executableDir().parent_path() / "data",
+        executableDir() / "data"
     };
     for (const auto& c : candidates) {
         if (!c.empty() && fs::exists(c / "belur-42-pillars.json")) {
@@ -316,6 +331,9 @@ void TempleModel::buildElCastillo() {
     room_.targetRT60 = 1.2f;
     room_.enableBraggChirp = true;
     room_.openAir = true;
+    // Only the pyramid's lowest terrace faces the plaza. The other sides are open.
+    room_.wallReflection = {0.34f, 0.f, 0.f, 0.f};
+    room_.floorReflection = 0.5f;
 
     defaultListener_ = ListenerPose{{0.0f, 1.6f, 0.0f}, 0.0f, 0.0f};
 
@@ -358,6 +376,9 @@ void TempleModel::buildStonehenge() {
     room_.octaveAbsorption = {0.01f, 0.01f, 0.02f, 0.02f, 0.03f, 0.03f};
     room_.targetRT60 = 0.64f; // Cox & Fazenda (2020) 1:12 scale model measurement
     room_.openAir = true;
+    // No walls. The echoes come from the stones themselves, over turf.
+    room_.wallReflection = {0.f, 0.f, 0.f, 0.f};
+    room_.floorReflection = 0.3f;
 
     defaultListener_ = ListenerPose{{9.f,1.6f,0},kPi,0};
     auto blue = [&](float angle, float radius, float height) {
@@ -376,7 +397,7 @@ void TempleModel::buildStonehenge() {
         p.symmetryFold = 4;
         float semi = static_cast<float>(i % 12);
         p.baseHzAt440 = 82.41f * std::pow(2.0f, semi / 12.0f);
-        p.noteAt440 = "E2+";
+        p.noteAt440 = TuningSystem{}.analyzeFrequency(p.baseHzAt440).noteName;
         p.heightM = 4.1f;
         p.baseRadiusM = 0.74f;
         float angle = ((static_cast<float>(i)+.5f) / 30.0f) * 2.0f * kPi;
@@ -392,7 +413,7 @@ void TempleModel::buildStonehenge() {
         p.shape = "Trilithon Upright";
         p.symmetryFold = 4;
         p.baseHzAt440 = 65.41f * std::pow(2.0f, static_cast<float>(i % 5) * 2.0f / 12.0f);
-        p.noteAt440 = "C2+";
+        p.noteAt440 = TuningSystem{}.analyzeFrequency(p.baseHzAt440).noteName;
         const int pair = i/2;
         p.heightM = 7.f - .8f*std::abs(pair-2);
         p.baseRadiusM = .85f;
@@ -403,6 +424,8 @@ void TempleModel::buildStonehenge() {
         populateMoldingProfile(p);
         pillars_.push_back(p);
     }
+    for (const auto& p : pillars_)
+        room_.reflectors.push_back({p.position.x,.45f*p.heightM,p.position.z});
 }
 
 void TempleModel::buildSuleymaniye() {
@@ -449,7 +472,7 @@ void TempleModel::buildSuleymaniye() {
         p.shape = i < 12 ? "Marble Column" : "Carved Mihrab";
         p.symmetryFold = 16;
         p.baseHzAt440 = 783.0f * std::pow(2.0f, static_cast<float>(i) / 13.0f);
-        p.noteAt440 = "G5+";
+        p.noteAt440 = TuningSystem{}.analyzeFrequency(p.baseHzAt440).noteName;
         p.heightM = i < 12 ? 12.f : 8.f;
         p.baseRadiusM = i < 12 ? .62f : 1.45f;
         p.position = i < 12 ? Vec3{-27.f+10.8f*(i%6),0,i<6 ? 19.f : -19.f}

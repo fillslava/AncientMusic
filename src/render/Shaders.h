@@ -71,6 +71,20 @@ uniform vec3 columns[42];
 in vec3 p;
 flat in int face;
 out vec4 FragColor;
+// The loudest pillars light the stone around them.
+uniform vec4 lamps[16]; // x, z, strength
+uniform vec3 lampColors[16];
+vec3 lampLight(vec3 at, vec3 normal){
+    vec3 sum=vec3(0.);
+    for(int i=0;i<16;++i){
+        if(lamps[i].z<=0.) break;
+        vec2 d=lamps[i].xy-at.xz;
+        float r2=dot(d,d);
+        vec3 dir=normalize(vec3(d.x,1.7-at.y,d.y));
+        sum+=lampColors[i]*lamps[i].z/(.8+r2)*(.4+.6*max(0.,dot(normal,dir)));
+    }
+    return sum;
+}
 float hash(vec2 p) {
     vec3 q=fract(p.xyx*vec3(.1031,.103,.0973));
     q+=dot(q,q.yzx+33.33);
@@ -122,13 +136,21 @@ void main() {
         c+=sun*(.14*trim+.065*lotus(uv*.52)*(1.-smoothstep(1.8,2.,r)));
         c+=sun*(.13+.34*beam+.29*sheen)*shadow*(.45+grit)*(.65+.027*p.x);
         c*=ao;
+        // Pools of light below the eight hanging lamps
+        float sector=.785398,turn=atan(p.z,p.x)-.392699;
+        turn-=sector*floor(turn/sector+.5);
+        vec2 pool=r*vec2(cos(turn),sin(turn))-vec2(6.9,0.);
+        c+=stone*vec3(1.5,.86,.36)*exp(-.45*dot(pool,pool))*ao;
+        c+=(stone+.05)*lampLight(p,vec3(0,1,0))*2.6*ao;
     } else if(face==1){
+        if(length(p.xz)<1.5) discard; // Open to the lotus dome
         vec2 bay=mod(uv+2.4,4.8)-2.4;
         float border=max(abs(bay.x),abs(bay.y));
         float carving=lotus(bay*.52);
         c=stone*(.55+.48*carving+.12*cos(36.*length(bay)));
         c+=sun*(.13*carving+.08*line(border-2.1,.04));
         c*=1.-.53*smoothstep(2.12,2.18,border);
+        c+=c*lampLight(p,vec3(0,-1,0))*2.;
     } else {
         vec2 bay=vec2(mod(uv.x+2.4,4.8)-2.4,p.y-2.42);
         vec2 frame=abs(bay)-vec2(1.80,1.37);
@@ -143,6 +165,7 @@ void main() {
             vec3(1.32,1.06,.68)*lattice*halo*(.86+.25*bay.y);
         c+=sun*.27*exp(-1.85*max(b,0.))*halo;
         if(p.y<.85||p.y>4.1) c=stone*(.74+.28*cos(42.*p.y));
+        c+=stone*lampLight(p,vec3(0))*2.;
     }
     float haze=1.-exp(-.027*distance(p,eye));
     FragColor=vec4(mix(c,vec3(.49,.365,.238),haze),1.);
@@ -176,6 +199,22 @@ float rockNoise(vec3 p) {
                    mix(rockHash(q+w+v),rockHash(q+1.),t.x),t.y),t.z);
 }
 uniform float uSympathetic;
+uniform vec3 uPitchColor;
+// The loudest pillars light the stone around them.
+uniform vec4 lamps[16]; // x, z, strength
+uniform vec3 lampColors[16];
+vec3 lampLight(vec3 at, vec3 normal){
+    vec3 sum=vec3(0.);
+    for(int i=0;i<16;++i){
+        if(lamps[i].z<=0.) break;
+        vec2 d=lamps[i].xy-at.xz;
+        float r2=dot(d,d);
+        if(r2<1.) continue; // Its own light is drawn below
+        vec3 dir=normalize(vec3(d.x,1.7-at.y,d.y));
+        sum+=lampColors[i]*lamps[i].z/(.8+r2)*(.4+.6*max(0.,dot(normal,dir)));
+    }
+    return sum;
+}
 
 out vec4 FragColor;
 
@@ -238,11 +277,21 @@ void main() {
     float aa = max(0.012, 0.5 * fwidth(vWaveVal));
     float band = smoothstep(0.04, 0.28 + aa, amplitude);
     float core = smoothstep(0.28, 0.80 + aa, amplitude);
-    vec3 wave = mix(vec3(0.04, 0.75, 1.0), vec3(1.0, 0.60, 0.08),
-                    smoothstep(-aa, aa, vWaveVal));
-    float intensity = band * (0.36 + 0.10 * uEnvelope + 0.19 * core);
-    vec3 color = mix(stone, wave, intensity) + vec3(0.08, 0.19, 0.08) * core;
-    FragColor = vec4(color + vec3(1.,.56,.14)*min(.55,uEnvelope*.72), 1.0);
+    // Crests are bright and troughs deep, both in the color of the note.
+    vec3 crest = mix(uPitchColor, vec3(1., .94, .82), .28);
+    vec3 trough = uPitchColor * uPitchColor * .30 + vec3(.02, .03, .07);
+    vec3 wave = mix(trough, crest, smoothstep(-aa, aa, vWaveVal));
+    // Tint the stone instead of covering it, so the carving stays readable.
+    float relief = dot(stone, vec3(.36, .42, .22));
+    vec3 color = mix(stone, wave * (.05 + 1.75 * relief), band * (.40 + .28 * core));
+    color += wave * core * .03;
+    // A ringing pillar glows in the color of its pitch, mostly along grazing edges.
+    float heat = uEnvelope * (2. - uEnvelope);
+    if (uSite >= 2) heat *= .55; // Daylight leaves less room above the stone
+    color += stone * lampLight(vWorldPos, N) * 2.2;
+    color *= 1. + heat * (.15 + .85 * uPitchColor);
+    color += uPitchColor * heat * (.015 + .46 * pow(grazing, 1.8));
+    FragColor = vec4(color, 1.0);
 }
 )";
 
@@ -271,6 +320,117 @@ void main() {
     float distSq = dot(vWorldPos.xz, vWorldPos.xz);
     float fade = max(0.67, 1.0 / (1.0 + 0.001 * distSq));
     FragColor = vec4(uColor.rgb * fade, uColor.a);
+}
+)";
+
+// ============================================================================
+// 3. Light drawn in the air: playheads, wavefronts, sun shafts and dust
+// ============================================================================
+inline const char* kLightVert = R"(
+#version 330 core
+layout (location = 0) in vec3 position;
+layout (location = 1) in vec4 color;
+uniform mat4 vp;
+out vec4 tint;
+void main(){
+    tint=color;
+    gl_Position=vp*vec4(position,1.);
+}
+)";
+
+inline const char* kLightFrag = R"(
+#version 330 core
+in vec4 tint;
+out vec4 color;
+void main(){ color=tint; }
+)";
+
+inline const char* kDustVert = R"(
+#version 330 core
+uniform mat4 vp;
+uniform vec3 eye;
+uniform float time;
+out float bright;
+float hash(float n){ return fract(sin(n*127.1)*43758.5453); }
+void main(){
+    float n=float(gl_VertexID);
+    vec3 seed=vec3(hash(n),hash(n+.31),hash(n+.67));
+    vec3 drift=vec3(.021*sin(n),-.012-.016*seed.x,.019*cos(n*1.7))*time;
+    // Motes live in a box that follows the listener and wrap at its edges.
+    vec3 box=vec3(9.,4.2,9.);
+    vec3 p=eye+box*(fract(seed+(drift-eye)/box)-.5);
+    float d=distance(p,eye);
+    bright=(.35+.65*seed.z)*smoothstep(4.5,2.,d)*smoothstep(.25,.8,d)*(.6+.4*sin(time*.7+n));
+    gl_Position=vp*vec4(p,1.);
+    gl_PointSize=clamp(5.*seed.y/d,1.,4.);
+}
+)";
+
+inline const char* kDustFrag = R"(
+#version 330 core
+in float bright;
+out vec4 color;
+void main(){
+    float r=length(gl_PointCoord-.5);
+    color=vec4(1.,.82,.55,.30*bright*smoothstep(.5,.1,r));
+}
+)";
+
+// ============================================================================
+// 4. Finishing: glow around bright parts, soft highlights, gentle vignette
+// ============================================================================
+inline const char* kScreenVert = R"(
+#version 330 core
+out vec2 uv;
+void main(){
+    uv=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
+    gl_Position=vec4(uv*2.-1.,0.,1.);
+}
+)";
+
+inline const char* kBlurFrag = R"(
+#version 330 core
+in vec2 uv;
+uniform sampler2D image;
+uniform vec2 stride;
+uniform float threshold;
+out vec4 color;
+vec3 tap(vec2 at){
+    vec3 c=min(texture(image,at).rgb,vec3(6.));
+    if(threshold<=0.) return c;
+    float peak=max(c.r,max(c.g,c.b));
+    return c*max(0.,peak-threshold)/max(peak,.0001);
+}
+void main(){
+    vec3 sum=tap(uv)*.227027;
+    sum+=(tap(uv+stride*1.384615)+tap(uv-stride*1.384615))*.316216;
+    sum+=(tap(uv+stride*3.230769)+tap(uv-stride*3.230769))*.070270;
+    color=vec4(sum,1.);
+}
+)";
+
+inline const char* kFinishFrag = R"(
+#version 330 core
+in vec2 uv;
+uniform sampler2D image;
+uniform sampler2D near;
+uniform sampler2D wide;
+uniform float vignette;
+uniform float exposure;
+out vec4 color;
+void main(){
+    vec4 scene=texture(image,uv);
+    // Dusk behind the open cutaway view
+    vec3 dusk=mix(vec3(.235,.165,.125),vec3(.030,.044,.078),smoothstep(0.,.95,uv.y));
+    vec3 c=scene.rgb+dusk*(1.-clamp(scene.a,0.,1.));
+    c+=texture(near,uv).rgb*.55+texture(wide,uv).rgb*.50;
+    c*=exposure;
+    // Straight up to 0.7, then a shoulder that keeps the hue of bright light
+    float peak=max(c.r,max(c.g,c.b));
+    if(peak>.7) c*=(.7+.3*(1.-exp(-(peak-.7)/.55)))/peak;
+    c*=1.-vignette*dot(uv-.5,uv-.5);
+    float grain=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453);
+    color=vec4(c+(grain-.5)/255.,1.);
 }
 )";
 

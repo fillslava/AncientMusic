@@ -29,6 +29,20 @@ uniform int site;
 uniform int count;
 uniform vec4 posts[128];
 out vec4 color;
+// The loudest pillars light the stone around them.
+uniform vec4 lamps[16]; // x, z, strength
+uniform vec3 lampColors[16];
+vec3 lampLight(vec3 at, vec3 normal){
+    vec3 sum=vec3(0.);
+    for(int i=0;i<16;++i){
+        if(lamps[i].z<=0.) break;
+        vec2 d=lamps[i].xy-at.xz;
+        float r2=dot(d,d);
+        vec3 dir=normalize(vec3(d.x,1.7-at.y,d.y));
+        sum+=lampColors[i]*lamps[i].z/(.8+r2)*(.4+.6*max(0.,dot(normal,dir)));
+    }
+    return sum;
+}
 
 float hash(vec2 p){
     vec3 a=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
@@ -108,16 +122,20 @@ void main() {
             c*=.77+.30*smoothstep(1.,5.,abs(p.z)-9.)+.6*smoothstep(-4.,5.,p.x);
         }
     } else if(m==3 || m==4 || m==6 || m==7){
-        c=vec3(.28,.225,.165);
+        c=site==0?vec3(.232,.212,.186):vec3(.28,.225,.165);
         if(m==3) c*=masonry(uv/1.65);
-        if(m==4){
+        if(m==4 && abs(N.y)<.62){
             float carving=cos(uv.y*41.)+.75*cos(uv.x*23.+sin(uv.y*27.));
-            c*=.87+.28*carving;
+            // Fade out before the pattern gets finer than the pixels.
+            c*=.87+.28*carving*(1.-smoothstep(.6,2.2,max(fwidth(uv.y)*41.,fwidth(uv.x)*32.)));
+        } else if(m==4 && site==0 && p.y>4.6 && dot(p.xz,p.xz)<4.) {
+            c*=.78+.52*pow(abs(cos(16.*atan(p.z,p.x))),.6);
         }
         if(m==6){
-            vec2 q=vec2(p.x+8.,abs(p.z)-9.);
+            vec2 q=site==0?p.xz:vec2(p.x+8.,abs(p.z)-9.);
             float a=atan(q.y,q.x),d=length(q);
             c+=vec3(.38,.244,.09)*pow(abs(cos(a*8.+sin(4.*d))),4.);
+            if(site==0) c+=vec3(.20,.13,.05)*pow(abs(cos(a*16.-3.*d)),9.)*smoothstep(.2,1.,d);
         }
         if(m==7){
             vec2 v=abs(fract(uv*2.7)-.5);
@@ -126,7 +144,10 @@ void main() {
             c*=.83+.3*cos(cut*46.);
         }
     } else if(m==5) {
-        c=vec3(.69,.425,.13)*(.86+.41*cos(uv.y*93.));
+        float groove=cos(uv.y*93.)*(1.-smoothstep(.7,2.4,fwidth(uv.y)*93.))*step(abs(N.y),.62);
+        c=(site==0?vec3(.52,.37,.18):vec3(.66,.42,.15))*(.9+.24*groove);
+        if(site==0 && p.y>4.6 && abs(N.y)>.62) c*=.72+.42*abs(cos(20.*atan(p.z,p.x)));
+        c+=vec3(.62,.43,.19)*pow(max(0.,dot(reflect(ray,N),sun)),7.);
     } else if(m==8 || m==9){
         c=(m==8?vec3(.82,.737,.58):vec3(.65,.55,.429))*masonry(uv/vec2(.89,.38));
         if(m==9 && abs(N.y)<.2) {
@@ -140,6 +161,8 @@ void main() {
         c*=.85+.17*smoothstep(0.,2.,p.y);
     } else if(m==10) {
         c=vec3(.052,.043,.037);
+        // One flame lights the shrine of Belur.
+        if(site==0 && p.x<-11.) c+=vec3(1.5,.74,.25)*exp(-1.5*dot(p.zy-vec2(0.,.95),p.zy-vec2(0.,.95)));
     } else if(m==11 || m==12) {
         c=(m==11 ? vec3(.547,.51,.444) : vec3(.351,.38,.385));
         c*=.5+grit;
@@ -178,16 +201,25 @@ void main() {
         float glint=pow(max(0.,dot(N,normalize(sun-ray))),17.);
         c=vec3(.195,.175,.16)*(.75+.5*grit)+vec3(.21,.17,.13)*glint;
     } else if(m==18) {
-        c=vec3(1.5,1.21,.72);
+        c=vec3(2.6,1.72,.78);
+    } else if(m==22) {
+        // Morning beyond the east door
+        c=mix(vec3(1.35,1.02,.62),vec3(1.05,1.1,1.12),smoothstep(.3,3.2,p.y));
+        c*=.82+.25*noise(uv*1.7);
     }
-    if(m!=16 && m!=18) {
+    if(m!=16 && m!=18 && m!=22) {
         c*=.68+.62*grit;
         c*=site==4?vec3(.74,.72,.69)+light*.36:vec3(.54,.56,.63)+vec3(.64,.565,.44)*light;
+        if(site==0) c*=vec3(.86,.78,.70);
+        if(site==0 && p.y>4.7 && dot(p.xz,p.xz)<4.) c*=mix(vec3(1.25,1.2,1.1),vec3(1.95,1.85,1.7),smoothstep(4.8,6.5,p.y));
+        c+=c*lampLight(p,N)*(site==2 || site==3 ? 1.2 : 2.4);
         if(ground && dist<115.) c*=mix(shadow(p.xz),1.,smoothstep(20.,57.,eye.y)*.65);
     }
-    float fog=site==1?.019:site==4?.003:.005;
+    float fog=site==0?(eye.y>4.8?0.:.027):site==1?.019:site==4?.003:.005;
     if(eye.y>12.) fog*=.21;
     if(site==1) haze=vec3(.67,.52,.33);
+    if(site==0) haze=vec3(.49,.365,.238);
+    if(m==18 || m==22) fog*=.2;
     color=vec4(mix(c,haze,1.-exp(-dist*fog)),1.);
 }
 )";

@@ -39,7 +39,7 @@ class Temple:
             raise RuntimeError(reply)
         return reply["result"]
 
-    def call(self, name, **arguments):
+    def call(self, name, /, **arguments):
         result = self.request("tools/call", name=name, arguments=arguments)
         payload = json.loads(result["content"][0]["text"])
         if result.get("isError"):

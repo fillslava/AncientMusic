@@ -1,8 +1,13 @@
+#include "core/Patch.h"
 #include "dsp/AudioEngine.h"
 #include "dsp/WavWriter.h"
+#include "live/LiveLink.h"
 
+#include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
+#include <thread>
 #include <nlohmann/json.hpp>
 #include <iostream>
 #include <string>
@@ -35,10 +40,241 @@ bool isBufferFiniteAndNonZero(const std::vector<float>& buf, float& outRms, floa
     return outRms > 1e-4f && peak <= 1.0001f;
 }
 
+// Strikes seen by the display during a stretch of rendering
+size_t strikesIn(temple::AudioEngine& engine, float seconds, std::vector<float>* keep = nullptr) {
+    std::vector<float> audio;
+    const double from = engine.snapshotTelemetry().audioTimeSec;
+    engine.renderOffline(seconds, audio, false);
+    size_t n = 0;
+    for (const auto& w : engine.snapshotTelemetry().activeWavefronts) n += w.startTimeSec >= from;
+    if (keep) *keep = std::move(audio);
+    return n;
+}
+
+float rmsOf(const std::vector<float>& buf) {
+    double sum = 0;
+    for (float s : buf) sum += double(s) * s;
+    return static_cast<float>(std::sqrt(sum / std::max<size_t>(1, buf.size())));
+}
+
+bool refuses(temple::AudioEngine& engine, const char* patch, const char* word) {
+    const auto before = temple::patchToJson(engine);
+    try {
+        temple::applyPatch(engine, nlohmann::json::parse(patch));
+    } catch (const std::invalid_argument& e) {
+        return std::string(e.what()).find(word) != std::string::npos && temple::patchToJson(engine) == before;
+    }
+    return false;
+}
+
+// Patterns, tuning, loop, patches and the live link
+void checkMusicLab() {
+    using namespace temple;
+    using nlohmann::json;
+    AudioEngine engine;
+    engine.initialize(TemplePresetId::Belur42, "data");
+    std::vector<float> audio;
+
+    engine.setSequenceMode(SequenceMode::PilgrimWalk);
+    engine.startSequencer();
+    engine.renderOffline(6.0f, audio, false);
+    engine.setSequenceMode(SequenceMode::OutwardStagger, 0.1f);
+    check(strikesIn(engine, 0.05f) <= 2, "Changing the pattern while it plays does not fire everything at once");
+    engine.setSequenceMode(SequenceMode::OutwardStagger, 0.2f);
+    check(strikesIn(engine, 0.05f) <= 2, "Changing the spacing keeps the place in the pattern");
+    engine.silenceAll();
+
+    // Scales
+    TuningChoice choice;
+    choice.scale = findScale("malkauns");
+    choice.rootPc = findPitchClass("D");
+    engine.setTuning(choice);
+    bool inScale = true;
+    for (const auto& p : engine.temple().pillars()) {
+        const float steps = 12.0f * std::log2(engine.pillarHz(p) / choice.fromSa(24));
+        const int pc = ((static_cast<int>(std::lround(steps)) % 12) + 12) % 12;
+        inScale &= std::abs(steps - std::round(steps)) < 0.2f && (kScales[choice.scale].mask >> pc & 1);
+        inScale &= std::abs(12.0f * std::log2(engine.pillarHz(p) / p.baseHzAt440)) < 2.6f;
+    }
+    check(inScale, "A scale moves every pillar to its nearest allowed note");
+    engine.setTuning({});
+    check(engine.pillarHz(engine.temple().pillars()[0]) == engine.temple().pillars()[0].baseHzAt440,
+          "As built restores the measured pitches");
+
+    // Readers
+    LabSettings lab;
+    lab.playing = true;
+    lab.bpm = 120;
+    lab.turnBeats = 4;
+    lab.snap = 0;
+    lab.density = 32;
+    lab.reader = ReaderMode::Radar;
+    lab.level = 0;
+    engine.setLab(lab);
+    engine.renderOffline(1.0f, audio, false);
+    check(std::all_of(audio.begin(), audio.end(), [](float v) { return std::abs(v) < 1e-6f; }), "Loudness 0 is silent");
+    lab.level = LabSettings{}.level;
+    engine.silenceAll();
+    const char* readers[] = {"radar", "ripple", "sweep"};
+    for (int mode = 1; mode <= 3; ++mode) {
+        engine.silenceAll();
+        lab.reader = static_cast<ReaderMode>(mode);
+        engine.setLab(lab);
+        const size_t n = strikesIn(engine, 1.999f);
+        check(n >= 41 && n <= 42, std::string("One pass of the ") + readers[mode - 1] +
+              " reader strikes each pillar once (" + std::to_string(n) + ")");
+    }
+    engine.silenceAll();
+    lab.reader = ReaderMode::Carving;
+    lab.carvedPillar = 40;
+    engine.setLab(lab);
+    const size_t mouldings = strikesIn(engine, 1.999f);
+    check(mouldings >= 4 && mouldings == static_cast<size_t>(engine.snapshotTelemetry().lab.carvedCount),
+          "The carving reader plays each moulding of one shaft (" + std::to_string(mouldings) + ")");
+    engine.silenceAll();
+    lab.reader = ReaderMode::Radar;
+    lab.snap = 4;
+    lab.density = 1;
+    engine.setLab(lab);
+    check(strikesIn(engine, 1.99f) <= 16, "Density limits strikes per step");
+
+    // Grid: exact step times and drifting row lengths
+    engine.silenceAll();
+    const double start = std::ceil(engine.snapshotTelemetry().audioTimeSec * 1500) / 1500; // Next control tick
+    applyPatch(engine, json::parse(R"({"play":true,"tempo":{"bpm":150,"swing":0},"reader":{"mode":"off"},
+        "grid":[{"pillar":39,"steps":"X..."},{"pillar":7,"steps":"x.."}]})"));
+    engine.renderOffline(1.25f, audio, false); // 12.5 sixteenths of 0.1 s
+    int a = 0, b = 0;
+    bool onTime = true;
+    for (const auto& w : engine.snapshotTelemetry().activeWavefronts) {
+        if (w.startTimeSec < start) continue;
+        (w.pillarId == 39 ? a : b)++;
+        const double grid = (w.startTimeSec - start) * 10;
+        onTime &= std::abs(grid - std::round(grid)) < 0.02;
+    }
+    check(a == 4 && b == 5 && onTime, "Grid rows of different lengths repeat on their own cycle, on time");
+
+    // Loop: the first note starts the clock, repeats follow, undo removes the layer
+    engine.silenceAll();
+    applyPatch(engine, json::parse(R"({"play":true,"grid_on":false,"tempo":{"bpm":240},"loop":{"bars":1,"snap":4,"notes":[]}})"));
+    engine.toggleLoopRecord();
+    engine.playPillar(3, .8f);
+    size_t first = strikesIn(engine, .5f);
+    engine.playPillar(5, .7f);
+    first += strikesIn(engine, .45f);
+    engine.toggleLoopRecord();
+    engine.renderOffline(.01f, audio, false);
+    const auto loop = engine.loop();
+    check(first == 2 && loop.size() == 2 && loop[0].beat == 0 && loop[1].beat == 2, "The loop keeps played notes on the beat");
+    check(strikesIn(engine, 2.0f) == 4, "The loop repeats both notes on every pass");
+    const auto saved = patchToJson(engine);
+    engine.toggleLoopRecord();
+    engine.playPillar(8, .8f);
+    engine.renderOffline(.2f, audio, false);
+    engine.toggleLoopRecord();
+    engine.undoLoopLayer();
+    engine.renderOffline(.05f, audio, false);
+    check(engine.loop().size() == 2, "Undo removes only the newest layer");
+
+    // Patches
+    loadPatch(engine, saved);
+    engine.renderOffline(.01f, audio, false);
+    check(patchToJson(engine) == saved, "A saved patch loads back unchanged");
+    check(refuses(engine, R"({"tempo":{"bpm":100},"raeder":{}})", "raeder") &&
+          refuses(engine, R"({"tempo":{"bpm":9000}})", "tempo.bpm") &&
+          refuses(engine, R"({"tempo":{"bpm":99},"grid":[{"pillar":77,"steps":"x"}]})", "77") &&
+          refuses(engine, R"({"tuning":{"scale":"nope"}})", "malkauns"),
+          "A faulty patch names its mistake and changes nothing");
+    for (const auto& file : std::filesystem::directory_iterator(engine.dataDir() / "patches")) {
+        loadPatchFile(engine, file.path());
+        engine.renderOffline(1.0f, audio, false);
+        engine.renderOffline(5.0f, audio, false);
+        float rms = 0, peak = 0;
+        const bool good = isBufferFiniteAndNonZero(audio, rms, peak);
+        const float db = 20 * std::log10(rms);
+        check(good && db > -38 && db < -12 && peak < .99f,
+              "Patch " + file.path().stem().string() + " plays (" + std::to_string(db) + " dB)");
+    }
+    engine.loadTemplePreset(TemplePresetId::Belur42);
+    bool allPlay = true, repeatable = true;
+    for (uint32_t seed = 1; seed <= 24; ++seed) {
+        if (seed == 17) engine.loadTemplePreset(TemplePresetId::ElCastillo);
+        const auto idea = surprisePatch(engine.temple(), seed);
+        repeatable &= idea == surprisePatch(engine.temple(), seed);
+        loadPatch(engine, idea);
+        applyPatch(engine, variationPatch(engine, seed));
+        engine.renderOffline(3.0f, audio, false);
+        float rms = 0, peak = 0;
+        allPlay &= isBufferFiniteAndNonZero(audio, rms, peak) && rms > .002f && peak < .995f;
+    }
+    check(allPlay && repeatable, "Twenty-four surprise ideas and their variations all make sound");
+
+    // Sound that belongs to nobody must end
+    engine.loadTemplePreset(TemplePresetId::Belur42);
+    applyPatch(engine, json::parse(R"({"play":true,"drone":{"on":true,"level":0.5}})"));
+    engine.renderOffline(3.0f, audio, false);
+    check(rmsOf(audio) > .003f, "The drone sounds on its own");
+    engine.silenceAll();
+    engine.renderOffline(.5f, audio, false);
+    check(rmsOf(audio) == 0 && !engine.lab().playing && !engine.lab().drone, "Silence stops the lab and the drone");
+
+    // Sympathetic answers: more late energy when related pillars may ring along
+    auto tail = [&](float sympathy) {
+        engine.silenceAll();
+        auto room = engine.acousticsParams();
+        room.sympathy = sympathy;
+        engine.setAcousticsParams(room);
+        engine.strikePillarById(39, .9f);
+        engine.renderOffline(1.0f, audio, false);
+        int ringing = 0;
+        for (float e : engine.snapshotTelemetry().pillarEnvelopes) ringing += e > 1e-5f;
+        return ringing;
+    };
+    check(tail(0) == 1 && tail(.5f) >= 4, "Related pillars answer a strike only when sympathy is on");
+
+    // Live link, through the real pipe under a private name
+    _putenv("TEMPLE_LIVE_PIPE=ancient-temple-tests");
+    bool refused = false;
+    try { liveRequest({{"cmd", "status"}}); } catch (const std::runtime_error&) { refused = true; }
+    LiveServer server;
+    server.start();
+    std::atomic<bool> done{false};
+    json status, applied, bad, played;
+    std::thread client([&] {
+        try {
+            status = liveRequest({{"cmd", "status"}});
+            applied = liveRequest({{"cmd", "apply"}, {"patch", {{"tempo", {{"bpm", 111}}}}}});
+            bad = liveRequest({{"cmd", "apply"}, {"patch", {{"tempo", {{"bpm", 1}}}}}});
+            played = liveRequest({{"cmd", "play"}, {"bpm", 60}, {"events", {{0, 39, .8}, {.25, 41, .8}}}});
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << "\n";
+        }
+        done = true;
+    });
+    while (!done) {
+        server.poll([&](const json& request) { return handleLiveRequest(engine, request); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    client.join();
+    check(refused && status.value("ok", false) && status["patch"]["temple"] == "belur-chennakeshava" &&
+          applied.value("ok", false) && engine.lab().bpm == 111 && !bad.value("ok", true) &&
+          bad["error"].get<std::string>().find("tempo.bpm") != std::string::npos && strikesIn(engine, .3f) == 2,
+          "The live link reads, changes and plays the running engine");
+    server.stop();
+    check(!server.running(), "The live link closes cleanly");
+}
+
 } // namespace
 
-int main() {
+// `temple_tests lab` and `temple_tests hall` run one half each, side by side if wanted.
+int main(int argc, char** argv) {
     using namespace temple;
+    const std::string part = argc > 1 ? argv[1] : "";
+    if (part != "hall") checkMusicLab();
+    if (part == "lab") {
+        std::cout << "\nTotal failures: " << gFailures << "\n";
+        return gFailures == 0 ? 0 : 1;
+    }
     AudioEngine engine;
 
     // 1. Belur 42-pillar dataset & pitch distribution verification

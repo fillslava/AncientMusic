@@ -1,5 +1,7 @@
 #include "mcp/McpServer.h"
+#include "core/Patch.h"
 #include "dsp/WavWriter.h"
+#include "live/LiveLink.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
@@ -93,28 +95,39 @@ json McpServer::buildToolsList() const {
                 {"enabled", {{"type","boolean"}}},
                 {"early_gain", {{"type","number"},{"minimum",0},{"maximum",1}}},
                 {"reverb_wet", {{"type","number"},{"minimum",0},{"maximum",1}}},
-                {"rt60_scale", {{"type","number"},{"minimum",0.3},{"maximum",3}}}
+                {"rt60_scale", {{"type","number"},{"minimum",0.3},{"maximum",3}}},
+                {"sound_speed", {{"type","number"},{"minimum",85},{"maximum",1000},
+                                 {"description","Metres per second, 343 in real air. Slow air turns distance into rhythm."}}},
+                {"sympathy", {{"type","number"},{"minimum",0},{"maximum",1},
+                              {"description","How strongly pillars at related pitches answer a strike."}}}
             }}}}
         },
         {
             {"name", "set_tuning"},
-            {"description", "Set reference pitch A4 (380-480 Hz). Use get_temple_state for shifted pillar frequencies and swaras."},
+            {"description", "Set the reference pitch A4 (380-480 Hz) and, if wanted, move every pillar to the nearest note of a scale. scale='as_built' returns to the measured pitches. describe_music_lab lists the scales. Use get_temple_state for the resulting frequencies and swaras."},
             {"inputSchema", {
                 {"type", "object"},
-                {"properties", {{"reference_a4_hz", {{"type", "number"}}}}},
-                {"required", json::array({"reference_a4_hz"})}
+                {"properties", {
+                    {"reference_a4_hz", {{"type", "number"}}},
+                    {"scale", {{"type", "string"}}},
+                    {"root", {{"type", "string"}, {"description", "Sa, the home note, such as A or C#"}}},
+                    {"just", {{"type", "boolean"}, {"description", "Whole-number ratios instead of equal steps"}}}
+                }}
             }}
         },
         {
             {"name", "set_pillar_instrument"},
-            {"description", "Swap pillar synthesis instrument (modal_bell, bansuri_flute, pipe_organ, rubbed_stone, profile_wavetable, breath_drone, glass_mallet) globally or for specific pillar IDs."},
+            {"description", "Swap pillar synthesis instrument (modal_bell, bansuri_flute, pipe_organ, rubbed_stone, profile_wavetable, breath_drone, glass_mallet, plucked_string, temple_drum) globally or for specific pillar IDs."},
             {"inputSchema", {
                 {"type", "object"},
                 {"properties", {
                     {"instrument", {{"type", "string"}}},
                     {"pillar_ids", {{"type", "array"}, {"items", {{"type", "integer"}}}}},
                     {"flute_octave_shift", {{"type", "integer"}}},
-                    {"stone_morph", {{"type", "number"}}}
+                    {"stone_morph", {{"type", "number"}}},
+                    {"decay_scale", {{"type","number"},{"minimum",0.3},{"maximum",2.5}}},
+                    {"hardness", {{"type","number"},{"minimum",0},{"maximum",1},{"description","0 felt mallet, 1 bare wood"}}},
+                    {"shimmer", {{"type","number"},{"minimum",0},{"maximum",1},{"description","Slow beating inside each struck note"}}}
                 }},
                 {"required", json::array({"instrument"})}
             }}
@@ -217,6 +230,57 @@ json McpServer::buildToolsList() const {
                     {"output_name", {{"type", "string"}}}
                 }}
             }}
+        },
+        {
+            {"name", "describe_music_lab"},
+            {"description", "Start here to compose with the building. Explains patches: JSON objects that hold hall, tuning, instruments, playheads that read the architecture as a score, a step grid, a loop and a drone. Lists every field, scale and ready-made patch."},
+            {"inputSchema", {{"type", "object"}, {"properties", json::object()}}}
+        },
+        {
+            {"name", "surprise_patch"},
+            {"description", "Return a complete random musical idea as a patch. The same seed gives the same idea. Nothing plays until you pass it to render_patch or live_apply_patch."},
+            {"inputSchema", {{"type", "object"}, {"properties", {
+                {"seed", {{"type","integer"},{"minimum",0}}},
+                {"temple", {{"type","string"},{"description","Defaults to the current hall"}}}
+            }}}}
+        },
+        {
+            {"name", "render_patch"},
+            {"description", "Render a patch offline to a stereo WAV under renders and return acoustic metrics. Pass either patch (JSON) or name (a ready-made patch). Does not disturb this server's hall or the running app."},
+            {"inputSchema", {{"type", "object"}, {"properties", {
+                {"patch", {{"type","object"}}},
+                {"name", {{"type","string"}}},
+                {"duration_sec", {{"type","number"},{"minimum",1},{"maximum",180}}},
+                {"output_name", {{"type","string"}}}
+            }}}}
+        },
+        {
+            {"name", "live_status"},
+            {"description", "Look at the temple app the user has open right now: its full current patch, beat, loop state, loudest pillars and the pitch being sung. Fails with a clear message if the app is closed."},
+            {"inputSchema", {{"type", "object"}, {"properties", json::object()}}}
+        },
+        {
+            {"name", "live_apply_patch"},
+            {"description", "Change the music in the user's open app while it plays. Only the fields you send change, so {\"tempo\":{\"bpm\":90}} is a complete request. Pass name for a ready-made patch, and fresh=true to start from a clean hall. The user can undo it in the app."},
+            {"inputSchema", {{"type", "object"}, {"properties", {
+                {"patch", {{"type","object"}}},
+                {"name", {{"type","string"}}},
+                {"fresh", {{"type","boolean"}}}
+            }}}}
+        },
+        {
+            {"name", "live_play"},
+            {"description", "Strike pillars in the user's open app now, on top of whatever is playing. Each event is [beat from now, pillar ID, velocity 0..1]. Up to 512 events within two minutes."},
+            {"inputSchema", {{"type", "object"}, {"properties", {
+                {"bpm", {{"type","number"},{"minimum",20},{"maximum",300}}},
+                {"events", {{"type","array"},{"minItems",1},{"maxItems",512},
+                            {"items", {{"type","array"},{"minItems",3},{"maxItems",3},{"items",{{"type","number"}}}}}}}
+            }}, {"required", json::array({"events"})}}}
+        },
+        {
+            {"name", "live_stop"},
+            {"description", "Stop all sound in the user's open app."},
+            {"inputSchema", {{"type", "object"}, {"properties", json::object()}}}
         }
     });
 }
@@ -247,7 +311,7 @@ json McpServer::toolGetTempleState() {
     json pillarsJson = json::array();
     for (size_t i = 0; i < t.pillars().size(); ++i) {
         const auto& p = t.pillars()[i];
-        float hz = engine_.tuning().scaleFreq(p.baseHzAt440);
+        float hz = engine_.pillarHz(p);
         auto nInfo = engine_.tuning().analyzeFrequency(hz);
         pillarsJson.push_back({
             {"id", p.id},
@@ -272,6 +336,10 @@ json McpServer::toolGetTempleState() {
         {"early_gain", engine_.acousticsParams().earlyGain},
         {"reverb_wet", engine_.acousticsParams().reverbWet},
         {"rt60_scale", engine_.acousticsParams().rt60Scale},
+        {"sound_speed", engine_.acousticsParams().soundSpeed},
+        {"sympathy", engine_.acousticsParams().sympathy},
+        {"scale", kScales[engine_.tuningChoice().scale].key},
+        {"scale_root", kPitchNames[engine_.tuningChoice().rootPc]},
         {"listener", {
             {"x", snap.listener.pos.x},
             {"y", snap.listener.pos.y},
@@ -320,15 +388,20 @@ json McpServer::toolSetListenerPosition(const json& args) {
 }
 
 json McpServer::toolSetTuning(const json& args) {
-    float a4 = args.at("reference_a4_hz").get<float>();
-    if (a4 < 380 || a4 > 480) return {{"error", "A4 must be in 380-480 Hz"}};
-    engine_.setReferenceA4Hz(a4);
+    json tuning = json::object();
+    if (args.contains("reference_a4_hz")) tuning["a4"] = args["reference_a4_hz"];
+    for (const char* key : {"scale", "root", "just"})
+        if (args.contains(key)) tuning[key] = args[key];
+    if (tuning.empty()) return {{"error", "Pass reference_a4_hz, scale, root or just"}};
+    applyPatch(engine_, {{"tuning", tuning}});
     return {
         {"status", "ok"},
         {"reference_a4_hz", engine_.referenceA4Hz()},
         {"shift_cents_vs_440", engine_.tuning().referenceShiftCents()},
         {"central_sa_hz", engine_.tuning().saHz()},
-        {"belur_mean_hz", engine_.tuning().scaleFreq(123.3f)}
+        {"belur_mean_hz", engine_.tuning().scaleFreq(123.3f)},
+        {"scale", kScales[engine_.tuningChoice().scale].key},
+        {"root", kPitchNames[engine_.tuningChoice().rootPc]}
     };
 }
 
@@ -346,6 +419,11 @@ json McpServer::toolSetPillarInstrument(const json& args) {
     }
     if (args.contains("stone_morph")) vp.stoneMorph = args["stone_morph"].get<float>();
     if (vp.stoneMorph < 0 || vp.stoneMorph > 1) return {{"error", "Stone morph must be 0-1"}};
+    vp.decayScale = args.value("decay_scale", vp.decayScale);
+    vp.hardness = args.value("hardness", vp.hardness);
+    vp.shimmer = args.value("shimmer", vp.shimmer);
+    if (vp.decayScale < .3f || vp.decayScale > 2.5f || vp.hardness < 0 || vp.hardness > 1 ||
+        vp.shimmer < 0 || vp.shimmer > 1) return {{"error", "Invalid decay_scale, hardness or shimmer"}};
     engine_.setVoiceParams(vp);
 
     if (args.contains("pillar_ids") && args["pillar_ids"].is_array() && !args["pillar_ids"].empty()) {
@@ -471,7 +549,7 @@ json McpServer::toolSimulateVocalResonance(const json& args) {
     const auto& pillars = engine_.temple().pillars();
     for (int idx : snap.sympatheticallyExcitedPillars) {
         if (idx >= 0 && idx < static_cast<int>(pillars.size())) {
-            float pHz = engine_.tuning().scaleFreq(pillars[idx].baseHzAt440);
+            float pHz = engine_.pillarHz(pillars[idx]);
             excited.push_back({
                 {"id", pillars[idx].id},
                 {"ring", pillars[idx].ring},
@@ -702,11 +780,15 @@ json McpServer::dispatchToolCall(const std::string& name, const json& args) {
         p.earlyGain = args.value("early_gain", p.earlyGain);
         p.reverbWet = args.value("reverb_wet", p.reverbWet);
         p.rt60Scale = args.value("rt60_scale", p.rt60Scale);
-        if (p.earlyGain < 0 || p.earlyGain > 1 || p.reverbWet < 0 || p.reverbWet > 1 ||
+        p.soundSpeed = args.value("sound_speed", p.soundSpeed);
+        p.sympathy = args.value("sympathy", p.sympathy);
+        if (p.soundSpeed < 85 || p.soundSpeed > 1000 || p.sympathy < 0 || p.sympathy > 1 ||
+            p.earlyGain < 0 || p.earlyGain > 1 || p.reverbWet < 0 || p.reverbWet > 1 ||
             p.rt60Scale < .3f || p.rt60Scale > 3.f) return {{"error","Invalid room settings"}};
         engine_.setAcousticsParams(p);
         return {{"enabled",p.roomEnabled},{"early_gain",p.earlyGain},
-                {"reverb_wet",p.reverbWet},{"rt60_scale",p.rt60Scale}};
+                {"reverb_wet",p.reverbWet},{"rt60_scale",p.rt60Scale},
+                {"sound_speed",p.soundSpeed},{"sympathy",p.sympathy}};
     }
     if (name == "set_tuning")                   return toolSetTuning(args);
     if (name == "set_pillar_instrument")        return toolSetPillarInstrument(args);
@@ -717,7 +799,139 @@ json McpServer::dispatchToolCall(const std::string& name, const json& args) {
     if (name == "measure_room_impulse_response")return toolMeasureRoomImpulseResponse(args);
     if (name == "get_vertical_wave_snapshot")   return toolGetVerticalWaveSnapshot(args);
     if (name == "render_acoustic_map_png")      return toolRenderAcousticMapPng(args);
+    if (name == "describe_music_lab")           return toolDescribeMusicLab();
+    if (name == "surprise_patch") {
+        const auto& seed = args.contains("seed") ? args.at("seed") : json(1);
+        if (!seed.is_number_integer() || seed < 0 || seed > 0xFFFFFFFFll) return {{"error", "seed must be a whole number from 0"}};
+        TempleModel hall = engine_.temple();
+        if (args.contains("temple")) {
+            TemplePresetId id;
+            if (!parseTemplePreset(args.at("temple").get<std::string>(), id) || !hall.loadPreset(id, dataDir_))
+                return {{"error", "Unknown temple"}};
+        }
+        return {{"patch", surprisePatch(hall, seed.get<uint32_t>())}};
+    }
+    if (name == "render_patch")                 return toolRenderPatch(args);
+    if (name == "live_status")                  return live({{"cmd", "status"}});
+    if (name == "live_stop")                    return live({{"cmd", "stop"}});
+    if (name == "live_apply_patch")
+        return live({{"cmd", args.value("fresh", args.contains("name")) ? "load" : "apply"}, {"patch", patchArgument(args)}});
+    if (name == "live_play") {
+        json request = {{"cmd", "play"}, {"events", args.at("events")}};
+        if (args.contains("bpm")) request["bpm"] = args["bpm"];
+        return live(request);
+    }
     return {{"error", "Unknown tool: " + name}};
+}
+
+json McpServer::live(const json& request) {
+    json reply = liveRequest(request);
+    if (!reply.value("ok", false)) return {{"error", reply.value("error", "The app refused the request")}};
+    reply.erase("ok");
+    reply["status"] = "ok";
+    return reply;
+}
+
+std::vector<std::filesystem::path> McpServer::patchFiles() const {
+    std::vector<std::filesystem::path> files;
+    std::error_code ec;
+    for (const auto& f : std::filesystem::directory_iterator(dataDir_ / "patches", ec))
+        if (f.path().extension() == ".json") files.push_back(f.path());
+    std::sort(files.begin(), files.end());
+    return files;
+}
+
+json McpServer::patchArgument(const json& args) const {
+    if (args.contains("patch") == args.contains("name")) throw std::invalid_argument("Pass either patch or name");
+    if (args.contains("patch")) return args.at("patch");
+    const std::string name = args.at("name").get<std::string>();
+    for (const auto& file : patchFiles()) {
+        std::ifstream f(file);
+        json patch = json::parse(f);
+        if (file.stem().string() == name || patch.value("name", "") == name) return patch;
+    }
+    throw std::invalid_argument("No ready-made patch called " + name + ". describe_music_lab lists them");
+}
+
+json McpServer::toolDescribeMusicLab() {
+    json scales = json::array();
+    for (const auto& s : kScales) scales.push_back({{"key", s.key}, {"name", s.name}, {"mood", s.mood}});
+    json patches = json::array();
+    json example;
+    for (const auto& file : patchFiles()) {
+        std::ifstream f(file);
+        const json patch = json::parse(f, nullptr, false);
+        if (patch.is_discarded()) continue;
+        patches.push_back({{"name", file.stem().string()}, {"title", patch.value("name", "")},
+                           {"temple", patch.value("temple", "")}, {"note", patch.value("note", "")}});
+        if (example.is_null()) example = patch;
+    }
+    json instruments = json::array();
+    for (int i = 0; i < kInstrumentCount; ++i) instruments.push_back(instrumentTypeName(static_cast<InstrumentType>(i)));
+    return {
+        {"how_it_works", "The floor plan is a score. A playhead moves through the hall and strikes every pillar it touches, so "
+                         "position becomes rhythm and pillar height, shape and place become pitch. A step grid, a recorded "
+                         "loop and a tanpura-like drone run on the same clock. A patch holds all of it. Every section and "
+                         "field is optional: missing ones keep their current value, unknown ones are reported."},
+        {"workflow", {"get_temple_state lists pillar IDs, rings and pitches of a hall.",
+                      "surprise_patch gives a starting idea.",
+                      "render_patch writes a WAV and returns loudness and spectrum, so you can check your work.",
+                      "live_status shows what the user is hearing. live_apply_patch changes it. live_play adds single notes."}},
+        {"fields", {
+            {"temple", "belur, halebidu, el_castillo, stonehenge or suleymaniye. Changing it clears lab, loop and instruments."},
+            {"listener", "[x, z, yaw_degrees] in metres"},
+            {"tuning", "a4 380-480, scale, root note name, just true for whole-number ratios"},
+            {"room", "enabled, early_gain 0-1, reverb_wet 0-1, rt60_scale 0.3-3, dome_focus 0-1, sound_speed 85-1000 m/s, "
+                     "sympathy 0-1, stair_chirp, clay_jars"},
+            {"voice", "stone_morph 0-1 (bronze to soapstone), decay_scale 0.3-2.5, flute_octave_shift 0-3, hardness 0-1, shimmer 0-1"},
+            {"instruments", "{\"all\":name, name:[pillar IDs or \"ring 1\"..\"ring 4\"]}. Ring 1 is the outer edge, ring 4 the centre."},
+            {"tempo", "bpm 20-300, swing 0-1"},
+            {"play", "true starts the readers, grid and loop"},
+            {"seed", "whole number, repeats the same chances"},
+            {"reader", {
+                {"mode", "off; radar = a turning arm; ripple = a growing ring; sweep = a wall crossing the plan; "
+                         "carving = the playhead climbs one pillar and each moulding plays the pillar tuned closest to its width"},
+                {"beats", "length of one pass, 0.5-256"}, {"arms", "1-8"}, {"reverse", "true or false"},
+                {"around_listener", "centre the playhead on the listener"}, {"angle_deg", "direction of sweep"},
+                {"snap", "steps per beat, 0 = strike exactly on contact"}, {"density", "most strikes per step, 1-32"},
+                {"chance", "0-1"}, {"level", "0-1"}, {"rings", "list of rings that may sound"}, {"pillar", "ID read by carving"}}},
+            {"grid", "up to 8 rows {pillar, steps, chance, mute}. steps is text, one character per sixteenth: X loud, x normal, "
+                     "o soft, . rest, up to 32. Rows of different lengths drift against each other."},
+            {"grid_on", "true or false, keeps the rows"},
+            {"loop", "bars 1-16, snap, mute, notes [[beat, pillar_id, velocity]]"},
+            {"drone", "on, level 0-1. Tanpura strings on Sa and Pa."},
+            {"click", "metronome"}}},
+        {"instruments", instruments},
+        {"scales", scales},
+        {"ready_made_patches", patches},
+        {"example", example}
+    };
+}
+
+json McpServer::toolRenderPatch(const json& args) {
+    const auto path = outputPath(args.value("output_name", "patch.wav"), ".wav");
+    const float duration = args.value("duration_sec", 20.0f);
+    if (!(duration >= 1 && duration <= 180)) return {{"error", "duration_sec must be between 1 and 180"}};
+    json patch = patchArgument(args);
+    AudioEngine take;
+    if (!take.initialize(engine_.temple().presetId(), dataDir_)) return {{"error", "Could not load hall"}};
+    if (patch.is_object() && !patch.contains("play")) patch["play"] = true;
+    loadPatch(take, patch);
+    std::vector<float> audio;
+    take.renderOffline(duration, audio, false);
+    constexpr size_t fade = AudioEngine::kDefaultSampleRate / 4;
+    for (size_t i = 0; i < fade; ++i) {
+        const float gain = static_cast<float>(i) / fade;
+        audio[audio.size() - 2 * i - 1] *= gain;
+        audio[audio.size() - 2 * i - 2] *= gain;
+    }
+    if (!writeStereoWav16(path, audio)) return {{"error", "Could not write WAV"}};
+    const auto metrics = AudioEngine::analyzeAudioBuffer(audio, AudioEngine::kDefaultSampleRate);
+    json result = {{"status", "ok"}, {"wav_path", path.string()}, {"duration_sec", duration},
+                   {"temple", templePresetName(take.temple().presetId())}, {"metrics", metricsToJson(metrics)}};
+    if (metrics.peakDbfs < -60)
+        result["warning"] = "Almost silent. A patch needs a reader mode, grid rows, loop notes or the drone.";
+    return result;
 }
 
 std::string McpServer::handleMessage(const std::string& jsonLine) {
@@ -757,7 +971,7 @@ std::string McpServer::handleMessage(const std::string& jsonLine) {
             }},
             {"serverInfo", {
                 {"name", "ancient-temple-synth-mcp"},
-                {"version", "0.3.0"}
+                {"version", "0.4.0"}
             }}
         };
     } else if (method == "ping") {

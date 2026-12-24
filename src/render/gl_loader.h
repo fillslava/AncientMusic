@@ -32,6 +32,18 @@ typedef ptrdiff_t GLintptr;
 #define GL_R32F                           0x822E
 #define GL_RED                            0x1903
 #endif
+#ifndef GL_FRAMEBUFFER
+#define GL_FRAMEBUFFER                    0x8D40
+#define GL_READ_FRAMEBUFFER               0x8CA8
+#define GL_DRAW_FRAMEBUFFER               0x8CA9
+#define GL_RENDERBUFFER                   0x8D41
+#define GL_COLOR_ATTACHMENT0              0x8CE0
+#define GL_DEPTH_ATTACHMENT               0x8D00
+#define GL_FRAMEBUFFER_COMPLETE           0x8CD5
+#define GL_RGBA16F                        0x881A
+#define GL_DEPTH_COMPONENT24              0x81A6
+#define GL_PROGRAM_POINT_SIZE             0x8642
+#endif
 
 namespace glx {
 
@@ -66,6 +78,21 @@ using PFNGLUNIFORM4FPROC = void (APIENTRYP)(GLint, GLfloat, GLfloat, GLfloat, GL
 using PFNGLUNIFORMMATRIX4FVPROC = void (APIENTRYP)(GLint, GLsizei, GLboolean, const GLfloat*);
 using PFNGLACTIVETEXTUREPROC = void (APIENTRYP)(GLenum);
 
+using PFNGLGENFRAMEBUFFERSPROC = void (APIENTRYP)(GLsizei, GLuint*);
+using PFNGLBINDFRAMEBUFFERPROC = void (APIENTRYP)(GLenum, GLuint);
+using PFNGLDELETEFRAMEBUFFERSPROC = void (APIENTRYP)(GLsizei, const GLuint*);
+using PFNGLFRAMEBUFFERTEXTURE2DPROC = void (APIENTRYP)(GLenum, GLenum, GLenum, GLuint, GLint);
+using PFNGLCHECKFRAMEBUFFERSTATUSPROC = GLenum (APIENTRYP)(GLenum);
+using PFNGLGENRENDERBUFFERSPROC = void (APIENTRYP)(GLsizei, GLuint*);
+using PFNGLBINDRENDERBUFFERPROC = void (APIENTRYP)(GLenum, GLuint);
+using PFNGLDELETERENDERBUFFERSPROC = void (APIENTRYP)(GLsizei, const GLuint*);
+using PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC = void (APIENTRYP)(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
+using PFNGLFRAMEBUFFERRENDERBUFFERPROC = void (APIENTRYP)(GLenum, GLenum, GLenum, GLuint);
+using PFNGLBLITFRAMEBUFFERPROC = void (APIENTRYP)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+using PFNGLUNIFORM2FPROC = void (APIENTRYP)(GLint, GLfloat, GLfloat);
+using PFNGLUNIFORM3FVPROC = void (APIENTRYP)(GLint, GLsizei, const GLfloat*);
+using PFNGLUNIFORM4FVPROC = void (APIENTRYP)(GLint, GLsizei, const GLfloat*);
+
 inline PFNGLGENVERTEXARRAYSPROC glGenVertexArrays = nullptr;
 inline PFNGLBINDVERTEXARRAYPROC glBindVertexArray = nullptr;
 inline PFNGLDELETEVERTEXARRAYSPROC glDeleteVertexArrays = nullptr;
@@ -96,6 +123,21 @@ inline PFNGLUNIFORM3FPROC glUniform3f = nullptr;
 inline PFNGLUNIFORM4FPROC glUniform4f = nullptr;
 inline PFNGLUNIFORMMATRIX4FVPROC glUniformMatrix4fv = nullptr;
 inline PFNGLACTIVETEXTUREPROC glActiveTexture = nullptr;
+
+inline PFNGLGENFRAMEBUFFERSPROC glGenFramebuffers = nullptr;
+inline PFNGLBINDFRAMEBUFFERPROC glBindFramebuffer = nullptr;
+inline PFNGLDELETEFRAMEBUFFERSPROC glDeleteFramebuffers = nullptr;
+inline PFNGLFRAMEBUFFERTEXTURE2DPROC glFramebufferTexture2D = nullptr;
+inline PFNGLCHECKFRAMEBUFFERSTATUSPROC glCheckFramebufferStatus = nullptr;
+inline PFNGLGENRENDERBUFFERSPROC glGenRenderbuffers = nullptr;
+inline PFNGLBINDRENDERBUFFERPROC glBindRenderbuffer = nullptr;
+inline PFNGLDELETERENDERBUFFERSPROC glDeleteRenderbuffers = nullptr;
+inline PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC glRenderbufferStorageMultisample = nullptr;
+inline PFNGLFRAMEBUFFERRENDERBUFFERPROC glFramebufferRenderbuffer = nullptr;
+inline PFNGLBLITFRAMEBUFFERPROC glBlitFramebuffer = nullptr;
+inline PFNGLUNIFORM2FPROC glUniform2f = nullptr;
+inline PFNGLUNIFORM3FVPROC glUniform3fv = nullptr;
+inline PFNGLUNIFORM4FVPROC glUniform4fv = nullptr;
 
 inline bool loadGL33() {
     auto load = [](const char* name) { return reinterpret_cast<void*>(glfwGetProcAddress(name)); };
@@ -129,9 +171,23 @@ inline bool loadGL33() {
     glUniform4f = reinterpret_cast<PFNGLUNIFORM4FPROC>(load("glUniform4f"));
     glUniformMatrix4fv = reinterpret_cast<PFNGLUNIFORMMATRIX4FVPROC>(load("glUniformMatrix4fv"));
     glActiveTexture = reinterpret_cast<PFNGLACTIVETEXTUREPROC>(load("glActiveTexture"));
+    glGenFramebuffers = reinterpret_cast<PFNGLGENFRAMEBUFFERSPROC>(load("glGenFramebuffers"));
+    glBindFramebuffer = reinterpret_cast<PFNGLBINDFRAMEBUFFERPROC>(load("glBindFramebuffer"));
+    glDeleteFramebuffers = reinterpret_cast<PFNGLDELETEFRAMEBUFFERSPROC>(load("glDeleteFramebuffers"));
+    glFramebufferTexture2D = reinterpret_cast<PFNGLFRAMEBUFFERTEXTURE2DPROC>(load("glFramebufferTexture2D"));
+    glCheckFramebufferStatus = reinterpret_cast<PFNGLCHECKFRAMEBUFFERSTATUSPROC>(load("glCheckFramebufferStatus"));
+    glGenRenderbuffers = reinterpret_cast<PFNGLGENRENDERBUFFERSPROC>(load("glGenRenderbuffers"));
+    glBindRenderbuffer = reinterpret_cast<PFNGLBINDRENDERBUFFERPROC>(load("glBindRenderbuffer"));
+    glDeleteRenderbuffers = reinterpret_cast<PFNGLDELETERENDERBUFFERSPROC>(load("glDeleteRenderbuffers"));
+    glRenderbufferStorageMultisample = reinterpret_cast<PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC>(load("glRenderbufferStorageMultisample"));
+    glFramebufferRenderbuffer = reinterpret_cast<PFNGLFRAMEBUFFERRENDERBUFFERPROC>(load("glFramebufferRenderbuffer"));
+    glBlitFramebuffer = reinterpret_cast<PFNGLBLITFRAMEBUFFERPROC>(load("glBlitFramebuffer"));
+    glUniform2f = reinterpret_cast<PFNGLUNIFORM2FPROC>(load("glUniform2f"));
+    glUniform3fv = reinterpret_cast<PFNGLUNIFORM3FVPROC>(load("glUniform3fv"));
+    glUniform4fv = reinterpret_cast<PFNGLUNIFORM4FVPROC>(load("glUniform4fv"));
 
     return glGenVertexArrays && glBindVertexArray && glGenBuffers && glCreateShader &&
-           glCreateProgram && glUseProgram && glActiveTexture;
+           glCreateProgram && glUseProgram && glActiveTexture && glGenFramebuffers && glBlitFramebuffer;
 }
 
 } // namespace glx

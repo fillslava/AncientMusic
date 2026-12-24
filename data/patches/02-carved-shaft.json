@@ -1,0 +1,19 @@
+{
+  "patch": 1,
+  "name": "The Carved Shaft",
+  "note": "The playhead climbs pillar 41. Every ring in its carving becomes a note: thin necks sound high, wide discs sound low.",
+  "temple": "belur",
+  "listener": [-1.2, 0, 0],
+  "tuning": {"scale": "yaman", "root": "D"},
+  "instruments": {"all": "modal_bell", "plucked_string": ["ring 1"], "glass_mallet": ["ring 3"]},
+  "voice": {"hardness": 0.6, "shimmer": 0.2, "decay_scale": 0.9},
+  "tempo": {"bpm": 88, "swing": 0.2},
+  "play": true,
+  "seed": 3,
+  "reader": {"mode": "carving", "pillar": 41, "beats": 16, "snap": 4, "density": 4, "level": 0.6},
+  "grid": [
+    {"pillar": 31, "steps": "X.......x......."},
+    {"pillar": 7, "steps": "..o...o...o."}
+  ],
+  "drone": {"on": true, "level": 0.34}
+}

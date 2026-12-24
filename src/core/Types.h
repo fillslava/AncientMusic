@@ -22,8 +22,11 @@ enum class InstrumentType : int {
     RubbedStone = 3,
     ProfileWavetable = 4,
     BreathDrone = 5,
-    GlassMallet = 6
+    GlassMallet = 6,
+    PluckedString = 7,
+    TempleDrum = 8
 };
+constexpr int kInstrumentCount = 9;
 
 inline const char* instrumentTypeName(InstrumentType t) {
     switch (t) {
@@ -34,21 +37,25 @@ inline const char* instrumentTypeName(InstrumentType t) {
         case InstrumentType::ProfileWavetable: return "profile_wavetable";
         case InstrumentType::BreathDrone:      return "breath_drone";
         case InstrumentType::GlassMallet:      return "glass_mallet";
+        case InstrumentType::PluckedString:    return "plucked_string";
+        case InstrumentType::TempleDrum:       return "temple_drum";
     }
     return "modal_bell";
 }
 
 inline const char* instrumentDisplayName(InstrumentType t) {
     switch (t) {
-        case InstrumentType::ModalBell:        return "Modal Bell / Soapstone";
-        case InstrumentType::BansuriFlute:     return "Bansuri Flute (+2 Oct)";
-        case InstrumentType::PipeOrgan:        return "42-Pipe Temple Organ";
-        case InstrumentType::RubbedStone:      return "Rubbed 64-Groove Stone";
-        case InstrumentType::ProfileWavetable: return "Profile Wavetable";
-        case InstrumentType::BreathDrone:      return "Breath Drone (10.5s LFO)";
-        case InstrumentType::GlassMallet:      return "Glass Mallet (+2 Oct)";
+        case InstrumentType::ModalBell:        return "Soapstone bell";
+        case InstrumentType::BansuriFlute:     return "Bansuri flute";
+        case InstrumentType::PipeOrgan:        return "Pipe organ";
+        case InstrumentType::RubbedStone:      return "Rubbed stone";
+        case InstrumentType::ProfileWavetable: return "Carved-shape wave";
+        case InstrumentType::BreathDrone:      return "Breath drone";
+        case InstrumentType::GlassMallet:      return "Glass mallet";
+        case InstrumentType::PluckedString:    return "Plucked string";
+        case InstrumentType::TempleDrum:       return "Temple drum";
     }
-    return "Modal Bell / Soapstone";
+    return "Soapstone bell";
 }
 
 inline bool parseInstrumentType(const std::string& s, InstrumentType& out) {
@@ -59,6 +66,8 @@ inline bool parseInstrumentType(const std::string& s, InstrumentType& out) {
     if (s == "profile_wavetable" || s == "wavetable")   { out = InstrumentType::ProfileWavetable; return true; }
     if (s == "breath_drone" || s == "drone")            { out = InstrumentType::BreathDrone; return true; }
     if (s == "glass_mallet" || s == "mallet")          { out = InstrumentType::GlassMallet; return true; }
+    if (s == "plucked_string" || s == "string")        { out = InstrumentType::PluckedString; return true; }
+    if (s == "temple_drum" || s == "drum")             { out = InstrumentType::TempleDrum; return true; }
     return false;
 }
 
@@ -167,6 +176,11 @@ struct RoomGeometry {
     bool enableBraggChirp = false;
     bool enableHelmholtzJars = false;
     bool openAir = false;
+    // Share of sound returned by the +X, -X, +Z and -Z boundaries and by the ground.
+    std::array<float, 4> wallReflection{0.72f, 0.72f, 0.72f, 0.72f};
+    float floorReflection = 0.55f;
+    // Free-standing stones that throw the room's sound back at the listener.
+    std::vector<Vec3> reflectors;
 };
 
 struct ListenerPose {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/MusicLab.h"
+#include "core/Scales.h"
 #include "core/Sequencer.h"
 #include "core/Score.h"
 #include "core/TempleModel.h"
@@ -32,9 +34,12 @@ struct TelemetrySnapshot {
     std::vector<float> pillarFreqsHz;
     std::vector<int> sympatheticallyExcitedPillars;
     std::vector<WavefrontEvent> activeWavefronts;
-    std::array<float, 256> spectrumBins{};
+    static constexpr int kSpectrumBins = 96;
+    static constexpr float kSpectrumLowHz = 45.0f, kSpectrumHighHz = 9000.0f;
+    std::array<float, kSpectrumBins> spectrumBins{}; // 0..1 over 66 dB, evenly spaced in pitch
     float scoreSeconds = 0.0f;
     bool scorePlaying = false;
+    LabView lab{};
 };
 
 class AudioEngine {
@@ -66,6 +71,10 @@ public:
     bool loadTemplePreset(TemplePresetId preset);
     void setReferenceA4Hz(float a4Hz);
     float referenceA4Hz() const { return tuning_.referenceA4Hz; }
+    void setTuning(const TuningChoice& choice);
+    const TuningChoice& tuningChoice() const { return choice_; }
+    // Sounding fundamental after the reference pitch and any scale are applied
+    float pillarHz(const PillarSpec& p) const { return choice_.frequency(p.baseHzAt440); }
     const TuningSystem& tuning() const { return tuning_; }
     const TempleModel& temple() const { return temple_; }
 
@@ -85,7 +94,9 @@ public:
     TakeRecorder& recorder() { return recorder_; }
 
     // Triggering & sequencing
-    void strikePillarByIndex(int idx, float velocity = 0.85f);
+    void strikePillarByIndex(int idx, float velocity = 0.85f, float delaySec = 0.0f);
+    // A note from the player's hands. The loop recorder listens only to these.
+    void playPillar(int idx, float velocity);
     void strikePillarById(int id, float velocity = 0.85f);
     void strikeAllPillars(float velocity = 0.70f);
     void silenceAll();
@@ -93,8 +104,19 @@ public:
     void setSequenceMode(SequenceMode mode, float staggerSec = 0.10f);
     void startSequencer();
     void stopSequencer();
+    // Ends a written score and notes still waiting. What already sounds rings out.
+    void stopScore();
     SequenceMode sequenceMode() const { return sequenceMode_; }
     bool sequencerRunning() const { return sequencerRunning_; }
+
+    // Music lab: readers, step grid, loop and drone
+    void setLab(const LabSettings& settings);
+    const LabSettings& lab() const { return labSettings_; }
+    void toggleLoopRecord();
+    void undoLoopLayer();
+    void clearLoop();
+    void setLoop(const std::vector<LoopNote>& notes);
+    std::vector<LoopNote> loop() const;
 
     // Visual wave field (advanced on UI thread or during offline render)
     void setSelectedPillarIndex(int idx) { selectedPillarIdx_.store(idx); }
@@ -123,8 +145,12 @@ private:
     struct Command {
         enum class Type {
             StrikeIndex,
+            PlayIndex,
             SilenceAll,
-            SetFreqAll,
+            SetTuning,
+            LoopRecord,
+            LoopUndo,
+            LoopClear,
             SetInstrumentAll,
             SetInstrumentOne,
             SetListener,
@@ -134,6 +160,7 @@ private:
             SetMicTolerance,
             StartSeq,
             StopSeq,
+            StopScore,
             SetSeqMode
         } type = Type::StrikeIndex;
         int iVal = 0;
@@ -141,13 +168,19 @@ private:
         ListenerPose pose{};
         VoiceParams vParams{};
         AcousticsParams aParams{};
+        TuningChoice tuning{};
+        float delaySec = 0.0f;
     };
 
     void pushCommand(const Command& cmd);
     void strikeNow(int index, float velocity);
     void drainCommands();
     void renderFramesInternal(const float* micIn, float* stereoOut, uint32_t frameCount);
-    void recordWavefront(const Vec3& origin, float freqHz, float amp, int pillarId);
+    void takeLab();
+    void tick();
+    void renderDrone(float* out, int count);
+    void applyTuning(const TuningChoice& choice);
+    double now() const { return static_cast<double>(frame_) / sampleRate_; }
 
     std::filesystem::path dataDir_ = "data";
     uint32_t sampleRate_ = kDefaultSampleRate;
@@ -173,20 +206,47 @@ private:
     AcousticsParams acousticsParams_{};
     ListenerPose listener_{}, listenerTarget_{};
     std::vector<uint32_t> propagationTail_;
-    uint32_t moveRemaining_ = 0;
+    uint32_t moveRemaining_ = 0; // Ticks left in the listener's glide
     uint32_t voiceTail_ = 0;
     double sweepStart_ = 0.0;
     bool wasVocal_ = false;
     bool wasSweeping_ = false;
 
+    // Music lab. The interface owns labSettings_, the audio thread owns lab_.
+    TuningChoice choice_{};
+    LabSettings labSettings_{};
+    MusicLab lab_;
+    std::mutex labMutex_;
+    LabSettings labPending_{};
+    std::vector<LoopNote> loopPending_;
+    bool labDirty_ = false, loopDirty_ = false;
+    std::array<MusicLab::Strike, MusicLab::kMaxStrikes> labStrikes_{};
+
+    // Strikes and sympathetic answers that are still on their way
+    struct Pending { uint64_t frame; int pillar; float amount; bool bloom; };
+    static constexpr size_t kMaxPending = 4096;
+    std::vector<Pending> pending_;
+
+    std::array<PillarVoice, 4> drone_;
+    double droneNext_ = 0.0;
+    int droneString_ = 0;
+    uint32_t droneTail_ = 0;
+    float clickLevel_ = 0.0f, clickPhase_ = 0.0f, clickStep_ = 0.0f;
+
+    float hallGain_ = 1.0f;
+
+    // Peak limiter: transparent until the hall gets loud
+    float limitEnv_ = 0.0f, limitGain_ = 1.0f;
+
     // Lock-free SPSC command ring buffer (UI -> Audio thread)
-    static constexpr size_t kCmdRingSize = 256;
+    static constexpr size_t kCmdRingSize = 1024;
     std::array<Command, kCmdRingSize> cmdRing_{};
     std::atomic<size_t> cmdHead_{0};
     std::atomic<size_t> cmdTail_{0};
 
     // State & telemetry
-    double audioTimeSec_ = 0.0;
+    static constexpr uint32_t kTick = 32; // Control rate, 1.5 kHz
+    uint64_t frame_ = 0;
     std::atomic<bool> realtimeRunning_{false};
     std::atomic<bool> micEnabled_{false};
     std::atomic<bool> resonate_{true};
@@ -198,10 +258,18 @@ private:
 
     mutable std::mutex telemetryMutex_;
     TelemetrySnapshot telemetry_;
-    std::array<float, 512> fftInput_{};
+    static constexpr size_t kFftSize = 4096;
+    std::array<float, kFftSize> fftInput_{};
     size_t fftWritePos_ = 0;
-    std::array<float, 512> publishedFft_{};
-    std::array<float, kMaxPillars> pendingPulses_{};
+    std::array<float, kFftSize> publishedFft_{};
+    std::array<float, TelemetrySnapshot::kSpectrumBins> spectrum_{};
+    std::array<float, kMaxPillars> pendingPulses_{}, publishedPulses_{};
+    float waveClock_ = 0.0f;
+    // Collected on the audio thread, handed over when the display is not reading
+    std::array<WavefrontEvent, 256> newWaves_{};
+    size_t newWaveCount_ = 0;
+    std::vector<LoopNote> publishedLoop_;
+    uint32_t publishedLoopVersion_ = 0;
 
     // Opaque miniaudio device handle
     struct MaDeviceImpl;

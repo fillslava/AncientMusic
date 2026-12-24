@@ -1,0 +1,15 @@
+{
+  "patch": 1,
+  "name": "Star Gamelan",
+  "note": "A wall of light crosses the twin halls of Halebidu. 125 star-cut pillars answer in five near-equal steps.",
+  "temple": "halebidu",
+  "listener": [-8, 3, 1.2],
+  "tuning": {"scale": "slendro_like", "root": "A"},
+  "instruments": {"all": "glass_mallet", "modal_bell": ["ring 3"], "plucked_string": ["ring 4"]},
+  "voice": {"hardness": 0.5, "shimmer": 0.5, "decay_scale": 1.0},
+  "tempo": {"bpm": 76},
+  "play": true,
+  "seed": 5,
+  "reader": {"mode": "sweep", "beats": 24, "angle_deg": 30, "snap": 4, "density": 2, "chance": 0.75, "level": 0.4},
+  "drone": {"on": true, "level": 0.26}
+}

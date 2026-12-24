@@ -1,0 +1,21 @@
+{
+  "patch": 1,
+  "name": "Serpent Steps",
+  "note": "Dry drums on the plaza. The 91 steps of El Castillo turn each hit into a falling chirp.",
+  "temple": "el_castillo",
+  "listener": [0, 0, 0],
+  "tuning": {"scale": "kafi", "root": "A"},
+  "instruments": {"all": "temple_drum", "plucked_string": ["ring 2"]},
+  "voice": {"hardness": 0.85, "decay_scale": 0.5},
+  "tempo": {"bpm": 92, "swing": 0.15},
+  "play": true,
+  "seed": 91,
+  "reader": {"mode": "ripple", "beats": 8, "snap": 4, "density": 1, "chance": 0.8, "level": 0.42, "rings": [2]},
+  "grid": [
+    {"pillar": 1, "steps": "X..x..x."},
+    {"pillar": 3, "steps": "....X..o...."},
+    {"pillar": 13, "steps": "..o....o.."}
+  ],
+  "room": {"reverb_wet": 0.7, "early_gain": 0.5},
+  "drone": {"on": false, "level": 0.3}
+}

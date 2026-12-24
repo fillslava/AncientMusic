@@ -9,15 +9,16 @@ namespace temple {
 class TuningSystem {
 public:
     float referenceA4Hz = 440.0f;
+    int saPitchClass = 9; // A, as in the Belur measurements
 
     // Scale a frequency measured under A4=440 Hz to the active reference pitch (e.g. 432 Hz)
     float scaleFreq(float baseHzAt440) const {
         return baseHzAt440 * (referenceA4Hz / 440.0f);
     }
 
-    // Belur central dome Sa = A2 (110 Hz at A4=440, 108 Hz at A4=432)
+    // Sa in octave 2. At Belur that is A2 under the dome (110 Hz at A4=440, 108 Hz at 432).
     float saHz() const {
-        return 110.0f * (referenceA4Hz / 440.0f);
+        return referenceA4Hz * std::exp2((static_cast<float>(saPitchClass) - 33.0f) / 12.0f);
     }
 
     static float centsBetween(float f1, float f2) {
@@ -63,8 +64,7 @@ public:
         std::snprintf(buf, sizeof(buf), "%s%d", kNotes[pc], octave);
         info.noteName = buf;
 
-        // Swara relative to Sa = A (MIDI pitch class 9)
-        int swaraIdx = ((nearestMidi - 9) % 12 + 12) % 12;
+        int swaraIdx = ((nearestMidi - saPitchClass) % 12 + 12) % 12;
         info.swaraName = kSwaras[swaraIdx];
         return info;
     }

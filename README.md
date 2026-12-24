@@ -1,8 +1,10 @@
-# Ancient Temple 3D Acoustic Synthesizer & MCP Server
+# Ancient Music
 
-Offline, hardware-efficient **C++20** desktop instrument (`temple_app.exe`) and headless **Model Context Protocol (MCP)** server (`temple_mcp.exe`) that simulates 3D sound propagation, sympathetic vocal resonance, swappable pillar instruments, **432 Hz vs 440 Hz** tuning experiments, and live vertical sound-wave visualization inside ancient stone temples.
+A playable model of five ancient places. The floor plan is the score: a playhead moves through the hall, and every pillar it touches rings. Height, shape and position of the stones become pitch, tone and rhythm, and you hear it all from the spot where you stand.
 
-Inspired by **Unfrozen Music | Sacred Geometry** (`@unfrozen-music`), especially the 42-pillar **Chennakeshava Temple in Belur (1117 CE)**, with additional architectural/acoustic presets for **Halebidu (125 pillars)**, **El Castillo (Chichén Itzá Bragg chirp)**, **Stonehenge (0.64 s open-air ring)**, and **Süleymaniye Mosque (Helmholtz clay-jar dome)**.
+The desktop app (`temple_app.exe`) and an MCP server (`temple_mcp.exe`) are written in C++20 and work offline. An AI assistant connected through MCP can join the open app, change the music and play along.
+
+Inspired by **Unfrozen Music | Sacred Geometry** (`@unfrozen-music`). The places are the 42-pillar **Chennakeshava Temple in Belur**, **Halebidu** with 125 pillars, **El Castillo** at Chichén Itzá, **Stonehenge** and the **Süleymaniye Mosque**.
 
 ## Download for Windows
 
@@ -12,38 +14,51 @@ Inspired by **Unfrozen Music | Sacred Geometry** (`@unfrozen-music`), especially
 
 Requires 64-bit Windows and OpenGL 3.3. If Windows reports missing VCRUNTIME or MSVCP files, install the [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). The **Code → Download ZIP** option gives you the source for building below.
 
-## Walk, listen and sing
+## Make something in one minute
 
-Use **arrow keys** to move. **Right-drag** to turn in first person. **F2** switches to an orbit view where you can **Shift-click** a floor position. **Home** returns you to the centre and **F1** hides the side panels. Toggle **Room reflections** to compare direct sound with the room. Adjust **Early echoes**, **Temple Reverb Wet** and **Stone RT60 Scale** for the reflected level, late level and decay.
+1. Press **Surprise me**. You get a scale, instruments, a rhythm and a way to read the building.
+2. Press **Change a bit** to vary two or three details. **Go back** returns to the setup before, also when an AI changed it.
+3. Choose another reader under **Read the building**: **Radar** turns like a clock hand, **Ripple** opens like a drop in water, **Sweep** walks across the hall, and **Carving** climbs one pillar and plays its mouldings.
+4. Walk with the **arrow keys**. What is near gets louder, and with **Around me** the pattern follows you.
+5. Play along on the **Q–I** and **A–K** keys, or click pillars. Press **L** to record what you play as a loop.
+6. **Save idea** keeps the setup. **Make a 45 s sound file** writes a WAV to `renders`.
 
-Under **Sing in the hall**, enable **Live mic** after plugging in headphones. Sing a short note and pause. **Voice Temple Reverb Mix** at 1 lets you hear the reflected voice alone when pillar excitation is off. Press **Space** to mute the mic and silence all voices. [Learn the keyboard and record a take](docs/playing-guide.md).
+The [playing guide](docs/playing-guide.md) covers the pads, the step grid, the loop recorder, singing and each of the five places.
 
-## Explore the other four sites
+| Key | Action |
+|---|---|
+| Q–I, A–K | Play the pads. Shift plays softly. |
+| Enter | Start or pause the readers, steps and loop |
+| Space | Stop everything and switch the microphone off |
+| L, Backspace | Record a loop layer, undo the last one |
+| Arrow keys, right-drag | Walk, look around |
+| M, F2, Home | Map, view from outside, back to the start |
+| F1, F3 | Hide the panels, show or hide the Listen panel |
 
-Choose **Temple** in the left panel. Press **M** for a full map. Hover over a marker to see its ID and pitch, click to strike it, or **Shift-click** a clear spot to move. Press **M** again to listen from there. **Prev** and **Next** switch banks of 16 keys.
+## Play with an AI
 
-Halebidu has **125 individually playable columns** across the connected halls and two Nandi pavilions. Try **South hall** and play **Q W**, then switch to **North hall** and play **E R**. The first four columns share a pitch. Listen for changes in distance and direction.
+Register `temple_mcp.exe` once with your MCP client. For Codex, run this in the project folder:
 
-[Explore the four layouts and their sources](docs/playing-guide.md#four-more-places-to-play). To launch directly in a particular room, run `build\temple_app.exe --preset halebidu`. The other preset names are `el_castillo`, `stonehenge`, `suleymaniye` and `belur`. Append `--map` for the plan or `--listener -8 -9 0 15` for a starting X, Z, yaw and tilt in metres and degrees.
+```powershell
+codex mcp add ancient-temple-synth -- "$PWD\build\temple_mcp.exe" --data-dir "$PWD\data" --renders-dir "$PWD\renders"
+```
 
-## Play River of Steps
+Other clients can use [mcp-config.example.json](mcp-config.example.json). Open the app, leave **Let an AI join** switched on, and ask for something:
 
-Double-click **Play AncientMusic.cmd** in the project folder. This opens Belur with the example sounds loaded and the microphone off. Choose **Play River of Steps** to hear the 100-second piece, **Play along** to take the flute part, or **Record take** to capture your own performance. Press **Space** to silence the hall.
+> Look at what I am playing in the temple app. Keep my drum rows and add a slow ripple of glass notes in Bhairavi.
 
-Try tapping **D** then **F** on headphones. Both play A4 from different sides of the room. Follow with **G H**, then answer on **W E R**.
+The link is a named pipe that accepts only programs running under your own Windows account on this computer. The server also works without the app and renders patches and scores to WAV files.
 
-- [Five-minute playing guide and MCP examples](docs/playing-guide.md)
-- [Editable score](data/river-of-steps.json)
-- Run `python tools/render_score.py` to recreate the stereo WAV. Add `--no-flute` for the backing track. No Python packages are needed.
+## What is inside
 
-## Key Features
-- **3D Temple Sound Propagation:** Real-time distance delay ($c = 343\text{ m/s}$), ITD/ILD binaural head-shadow panning, 1st-order image-source early reflections, central lotus dome focus, and 8×8 Hadamard FDN stone reverb calibrated to octave-band stone absorption ($\alpha$).
-- **Center of the 4 Pillars:** Default main listener position sits at `(0, 1.6, 0)` directly between Belur's 4 central dome pillars (Ring 4), with click-to-move 3D navigation anywhere in the hall.
-- **Live Microphone Singing & Sympathetic Resonance:** Duplex WASAPI mic input with real-time YIN pitch detection; singing within ±30 cents (configurable) of any pillar's tuned fundamental or harmonic excites that stone pillar while your voice reverberates inside the 3D hall.
-- **7 Swappable Pillar Instrument Models:** `GlassMallet` (two octaves up, velocity-sensitive partials), `ModalBell` (Bronze ↔ Soapstone morph), `BansuriFlute` (+2 octaves default), `PipeOrgan` (42-pipe temple organ, tallest 2.5 m), `RubbedStone` (64-groove friction), `ProfileWavetable` (pillar silhouette = 1 waveform cycle), and `BreathDrone` (10.5 s breathing LFO).
-- **432 Hz Tuning Lab:** Instant `440 Hz` / `432 Hz` switching, continuous reference slider, Indian *Swara* readout (`Sa = A`), and automated A/B comparison.
-- **Vertical Sound Wave Visualization:** Every 3D pillar renders live vertical traveling/standing-wave signal strength along its 64 height tiers, paired with expanding 3D acoustic wavefront rings and a 2D Time × Height wave heatmap inspector.
-- **Headless MCP Server (`temple_mcp.exe`):** JSON-RPC 2.0 over stdio exposing 13 tools, including `set_room_acoustics` and `render_score`, so MCP clients can run controlled acoustic experiments, render offline WAVs, compute RT60/EDT/C80 impulse responses, and export PNG acoustic maps.
+- **Five halls** with 42, 125, 13, 40 and 17 playable stones, a map view and first-person listening.
+- **Three ways to play by themselves** on one clock: the readers, an eight-row step grid whose rows can have different lengths, and a layered loop recorder.
+- **Nine instruments** per pillar: soapstone bell, bansuri flute, pipe organ, rubbed stone, carved-shape wave, breath drone, glass mallet, plucked string and temple drum.
+- **Thirteen scales** with a movable home note, in equal temperament or whole-number ratios. *As built* keeps the pitches of the dataset. A4 runs from 392 to 466 Hz.
+- **Spatial sound:** travel time and level per pillar, a simple head model, first echoes from walls, floor, ceiling and domes, and a 16-line late field tuned to each hall's decay time. Slowing the speed of sound turns distance into rhythm.
+- **Pillars that answer:** a strike or a sung note makes stones of related pitch ring.
+- **Things to watch:** each note name has its own color on the pillars, pads, map and spectrum. Sand settles into patterns on a vibrating plate, and the sound climbing the selected pillar is drawn as a moving picture.
+- **20 MCP tools** for exploring halls, rendering patches and scores, measuring echoes and playing the open app.
 
 ## Build from source on Windows
 
@@ -57,13 +72,29 @@ ctest --test-dir build --output-on-failure
 ```
 
 ## Run
-- **Interactive 3D App:** `.\build\temple_app.exe` (or `.\build\temple_app.exe --smoke-test-frames 5` for headless GPU verification)
-- **Automated Tests:** `.\build\temple_tests.exe` and `python tests/test_mcp.py -v`
-- **MCP Server:** `.\build\temple_mcp.exe` (see `mcp-config.example.json` for Codex CLI / MCP client registration)
+- **App:** `.\build\temple_app.exe`
+- **Tests:** `ctest --test-dir build --output-on-failure -j 3`, or directly `.\build\temple_tests.exe` and `python tests/test_mcp.py -v`
+- **MCP server:** `.\build\temple_mcp.exe`
+
+Useful options for the app:
+
+| Option | Effect |
+|---|---|
+| `--preset halebidu` | Start in `belur`, `halebidu`, `el_castillo`, `stonehenge` or `suleymaniye` |
+| `--patch 03-lotus-ripple` | Open a patch by file name or path |
+| `--studio` | Start inside Belur with the sounds of River of Steps |
+| `--map` | Start with the map |
+| `--listener -8 -9 0 15` | Start at X and Z in metres, with yaw and tilt in degrees |
+| `--size 1600 900`, `--ui-scale 1.5` | Window size and text size |
+| `--smoke-test-frames 5 --smoke-png shot.png` | Draw without a window or sound and save a picture |
 
 The model is an artistic interpretation of these spaces. Its pitches, reflections and resonance responses describe the software. They do not establish how the original buildings sounded.
 
-## Research & Data
+## Research and data
+- [docs/playing-guide.md](docs/playing-guide.md) — How to play, sing, record and work with an AI
+- [docs/patch-format.md](docs/patch-format.md) — Every field of a saved idea
+- [data/patches](data/patches) — Nine ready-made ideas
+- [data/river-of-steps.json](data/river-of-steps.json) — The 100-second example piece
 - [docs/research-report.md](docs/research-report.md) — Reverse-engineering of `@unfrozen-music` and DSP architecture blueprint
 - [data/belur-42-pillars.json](data/belur-42-pillars.json) — Complete 42-pillar Belur dataset
 - [data/temples.json](data/temples.json) — Public dimensions, stone absorption tables, and acoustic references for all featured temples

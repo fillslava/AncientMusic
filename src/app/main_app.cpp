@@ -1,5 +1,6 @@
 #include "app/UiPanels.h"
 #include "dsp/AudioEngine.h"
+#include "live/LiveLink.h"
 #include "render/TempleRenderer.h"
 
 #include <GLFW/glfw3.h>
@@ -9,8 +10,56 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <string>
+
+namespace {
+// Style and font for one monitor scaling. Call between frames.
+void applyScale(temple::UiState& ui, float scale, bool rebuildTexture) {
+    ui.scale = scale;
+    ui.laidOut = {0, 0};
+    ImGui::GetStyle() = ImGuiStyle();
+    temple::setUpStyle(scale);
+    auto* fonts = ImGui::GetIO().Fonts;
+    fonts->Clear();
+    const char* segoe = "C:/Windows/Fonts/segoeui.ttf";
+    std::error_code ec;
+    if (std::filesystem::exists(segoe, ec)) fonts->AddFontFromFileTTF(segoe, std::round(17.f * scale));
+    else {
+        ImFontConfig config;
+        config.SizePixels = std::round(13.f * scale);
+        fonts->AddFontDefault(&config);
+    }
+    if (rebuildTexture) {
+        ImGui_ImplOpenGL3_DestroyFontsTexture();
+        ImGui_ImplOpenGL3_CreateFontsTexture();
+    }
+}
+
+// One request from an AI. Each change can be taken back with Go back.
+nlohmann::json answerLive(temple::AudioEngine& engine, temple::UiState& ui, const nlohmann::json& request) {
+    const std::string command = request.is_object() && request.contains("cmd") && request["cmd"].is_string()
+        ? request["cmd"].get<std::string>() : "";
+    const bool changes = command == "apply" || command == "load" || command == "surprise";
+    if (changes) temple::rememberSetup(engine, ui);
+    auto reply = temple::handleLiveRequest(engine, request);
+    if (!reply.value("ok", false)) {
+        if (changes) ui.history.pop_back();
+        return reply;
+    }
+    ui.liveSeen = ImGui::GetTime();
+    ui.liveAction = changes ? "AI changed the music" : command == "play" ? "AI plays" : command == "stop" ? "AI pressed stop" : "AI listened";
+    if (changes) {
+        const auto& patch = reply["patch"];
+        if (command != "apply" || patch.contains("temple")) ui.patchName = "From the AI";
+        if (patch.contains("name") && patch["name"].is_string()) ui.patchName = patch["name"].get<std::string>();
+        ui.statusBanner = patch.contains("note") && patch["note"].is_string() ? patch["note"].get<std::string>()
+                                                                              : "The AI changed something. Go back brings the old version.";
+    }
+    return reply;
+}
+} // namespace
 
 int main(int argc, char** argv) {
     using namespace temple;
@@ -25,6 +74,12 @@ int main(int argc, char** argv) {
     TemplePresetId startPreset = TemplePresetId::Belur42;
     std::filesystem::path dataDir = "data";
     std::filesystem::path smokePngPath = "renders/app_preview.png";
+    std::string startPatch;
+    float smokeSeconds = 0.35f;
+    int startWidth = 1360, startHeight = 860;
+    float fixedScale = 0.0f;
+    bool live = false;
+    int openStage = -1, openTab = -1;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -61,6 +116,21 @@ int main(int argc, char** argv) {
             studio = true;
         } else if (arg == "--smoke-test-frames" && i + 1 < argc) {
             smokeTestFrames = std::stoi(argv[++i]);
+        } else if (arg == "--patch" && i + 1 < argc) {
+            startPatch = argv[++i];
+        } else if (arg == "--size" && i + 2 < argc) {
+            startWidth = std::clamp(std::atoi(argv[++i]), 640, 7680);
+            startHeight = std::clamp(std::atoi(argv[++i]), 480, 4320);
+        } else if (arg == "--ui-scale" && i + 1 < argc) {
+            fixedScale = std::clamp(static_cast<float>(std::atof(argv[++i])), 0.75f, 4.0f);
+        } else if (arg == "--live") {
+            live = true;
+        } else if (arg == "--stage" && i + 1 < argc) {
+            openStage = std::clamp(std::atoi(argv[++i]), 0, 2);
+        } else if (arg == "--tab" && i + 1 < argc) {
+            openTab = std::clamp(std::atoi(argv[++i]), 0, 3);
+        } else if (arg == "--smoke-seconds" && i + 1 < argc) {
+            smokeSeconds = std::clamp(static_cast<float>(std::atof(argv[++i])), 0.1f, 60.0f);
         } else if (arg == "--data-dir" && i + 1 < argc) {
             dataDir = argv[++i];
         } else if (arg == "--smoke-png" && i + 1 < argc) {
@@ -79,14 +149,22 @@ int main(int argc, char** argv) {
     glfwWindowHint(GLFW_SAMPLES, 4);
 
     if (smokeTestFrames) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    GLFWwindow* window = glfwCreateWindow(1280, 800, "Ancient Temple 3D Acoustic Synthesizer", nullptr, nullptr);
+    else glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
+    GLFWwindow* window = glfwCreateWindow(startWidth, startHeight, "Ancient Music", nullptr, nullptr);
     if (!window) {
         std::cerr << "Failed to create OpenGL 3.3 window.\n";
         glfwTerminate();
         return 1;
     }
+    if (!smokeTestFrames) {
+        // On a small or strongly scaled screen the window would hang over the edges.
+        int x, y, w = 0, h = 0, winW, winH;
+        glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(), &x, &y, &w, &h);
+        glfwGetWindowSize(window, &winW, &winH);
+        if (w > 0 && (winW > w || winH > h - 32)) glfwMaximizeWindow(window);
+    }
     glfwMakeContextCurrent(window);
-    glfwSwapInterval(1);
+    glfwSwapInterval(smokeTestFrames ? 0 : 1);
 
     // Start at the chosen site with its own listener pose.
     AudioEngine engine;
@@ -97,7 +175,6 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    if (positionOverride) engine.setListenerPose(customPose);
     TempleRenderer renderer;
     if (!renderer.initialize()) {
         std::cerr << "Failed to initialize TempleRenderer.\n";
@@ -105,11 +182,18 @@ int main(int argc, char** argv) {
         glfwTerminate();
         return 1;
     }
-    renderer.rebuildForTemple(engine.temple());
 
     UiState ui;
-    ui.currentPresetIdx = static_cast<int>(startPreset);
-    if ((demo || studio) && startPreset==TemplePresetId::Belur42) {
+    ui.stageTab = openStage;
+    ui.mainTab = openTab;
+    if (!startPatch.empty()) {
+        loadPatchByName(engine, ui, startPatch);
+        ui.history.clear();
+        if (ui.patchName.empty()) {
+            std::cerr << ui.statusBanner << "\n";
+            return 1;
+        }
+    } else if ((demo || studio) && startPreset==TemplePresetId::Belur42) {
         loadExample(engine, ui, demo, playAlong);
         if (!ui.takeStatus.empty()) {
             std::cerr << ui.takeStatus << "\n";
@@ -117,42 +201,41 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (positionOverride) engine.setListenerPose(customPose); // Wins over the patch
+
     // Start real-time audio only when not in headless smoke-test mode
     if (smokeTestFrames == 0) {
         if (!engine.startRealtimeAudio(false)) ui.takeStatus = "Playback device unavailable.";
     } else {
         // Trigger central 4 pillars so the smoke-test screenshot shows active vertical waves & wavefronts
-        if (!demo && startPreset==TemplePresetId::Belur42) {
+        if (!demo && startPatch.empty() && startPreset==TemplePresetId::Belur42) {
             for (int id = 39; id <= 42; ++id) engine.strikePillarById(id, 0.95f);
         }
         std::vector<float> warmup;
-        engine.renderOffline(playAlong ? 13.1f : (demo ? 2.0f : 0.35f), warmup, true);
+        engine.renderOffline(playAlong ? 13.1f : (demo ? 2.0f : smokeSeconds), warmup, true);
     }
 
     // Dear ImGui setup
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    if (smokeTestFrames || studio || demo) ImGui::GetIO().IniFilename = nullptr;
-    ImGui::StyleColorsDark();
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 6.0f;
-    style.FrameRounding = 4.0f;
-    style.Colors[ImGuiCol_WindowBg] = ImVec4(.045f,.074f,.082f,.97f);
-    style.Colors[ImGuiCol_TitleBg] = style.Colors[ImGuiCol_TitleBgActive] = ImVec4(.08f,.18f,.19f,1);
-    style.Colors[ImGuiCol_Header] = ImVec4(.14f,.28f,.29f,1);
-    style.Colors[ImGuiCol_FrameBg] = ImVec4(.1f,.19f,.21f,1);
-    style.Colors[ImGuiCol_Button] = ImVec4(.17f,.29f,.31f,1);
-    style.Colors[ImGuiCol_CheckMark] = ImVec4(1,.74f,.39f,1);
-#ifdef _WIN32
-    if (std::filesystem::exists("C:/Windows/Fonts/consola.ttf"))
-        ImGui::GetIO().Fonts->AddFontFromFileTTF("C:/Windows/Fonts/consola.ttf", 13.f);
-#endif
+    // Windows are placed to fit at every start, so nothing gets lost off-screen.
+    ImGui::GetIO().IniFilename = nullptr;
+    auto monitorScale = [&] {
+        if (fixedScale > 0) return fixedScale;
+        float x = 1, y = 1;
+        if (!smokeTestFrames) glfwGetWindowContentScale(window, &x, &y);
+        return std::clamp(x, 1.0f, 4.0f);
+    };
+    applyScale(ui, monitorScale(), false);
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
 
     CameraState camera;
-    camera.walking = studio || demo || startPreset!=TemplePresetId::Belur42;
-    camera.frame(startPreset,map);
+    TemplePresetId shownHall = engine.temple().presetId();
+    renderer.rebuildForTemple(engine.temple());
+    camera.walking = studio || demo || shownHall!=TemplePresetId::Belur42;
+    camera.frame(shownHall,map);
+    LiveServer liveServer;
     if (positionOverride) { camera.tilt=angle; camera.walking=!map; }
     bool draggingOrbit = false;
     double lastMouseX = 0.0, lastMouseY = 0.0;
@@ -165,6 +248,27 @@ int main(int argc, char** argv) {
         float dt = static_cast<float>(std::clamp(now - lastFrameTime, 0.001, 0.05));
         lastFrameTime = now;
 
+        // An AI connected through temple_mcp can look, change and play.
+        const bool wantLive = ui.liveWanted && (live || !smokeTestFrames);
+        if (wantLive != liveServer.running()) {
+            if (wantLive) ui.liveWanted = liveServer.start();
+            else liveServer.stop();
+        }
+        liveServer.poll([&](const nlohmann::json& request) { return answerLive(engine, ui, request); });
+        if (engine.temple().presetId() != shownHall) {
+            // A menu, an idea or the AI moved us to another hall.
+            shownHall = engine.temple().presetId();
+            renderer.rebuildForTemple(engine.temple());
+            camera.frame(shownHall, camera.plan);
+        }
+        if (glfwGetWindowAttrib(window, GLFW_ICONIFIED)) {
+            // Minimized: the music plays on, nothing to draw.
+            glfwWaitEventsTimeout(0.03);
+            if (engine.recorder().full()) saveTake(engine, ui);
+            continue;
+        }
+        if (monitorScale() != ui.scale) applyScale(ui, monitorScale(), true);
+
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
@@ -175,6 +279,7 @@ int main(int argc, char** argv) {
 
         if (!io.WantTextInput) {
             if (ImGui::IsKeyPressed(ImGuiKey_F1,false)) ui.compact = !ui.compact;
+            if (ImGui::IsKeyPressed(ImGuiKey_F3,false)) ui.showInspector = !ui.showInspector;
             if (ImGui::IsKeyPressed(ImGuiKey_F2,false)) {
                 if (camera.plan) camera.frame(engine.temple().presetId());
                 camera.walking = !camera.walking;
@@ -240,15 +345,13 @@ int main(int argc, char** argv) {
                         pose.pos.x = floorPt.x;
                         pose.pos.z = floorPt.z;
                         move = true;
-                        ui.statusBanner = "Moved listener to (" + std::to_string(floorPt.x).substr(0, 5) +
-                                          ", " + std::to_string(floorPt.z).substr(0, 5) + ")";
+                        ui.statusBanner = "You stand somewhere new. Listen how the hall changes.";
                     }
                 } else {
                     int picked = renderer.pickPillar(mx, my, winW, winH, engine.temple(), camera);
                     if (picked >= 0) {
-                        if (engine.temple().presetId()!=TemplePresetId::Belur42) ui.padBank=picked/16;
                         engine.setSelectedPillarIndex(picked);
-                        engine.strikePillarByIndex(picked, 0.90f);
+                        engine.playPillar(picked, 0.90f);
                     }
                 }
             }
@@ -263,7 +366,8 @@ int main(int argc, char** argv) {
         camera.ears = telemetry.listener;
         // Render 3D Temple
         renderer.render(fbW, fbH, engine.temple(), telemetry, engine.waveField(),
-                        engine.selectedPillarIndex(), camera);
+                        engine.selectedPillarIndex(), camera, engine.lab(),
+                        engine.tuning().saHz(), static_cast<float>(now));
 
         // Render Dear ImGui overlay
         if (!clean || !smokeTestFrames) drawTempleUiPanels(engine, renderer, camera, telemetry, ui);
@@ -271,6 +375,11 @@ int main(int argc, char** argv) {
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
         ++framesRendered;
+        if (smokeTestFrames > 0 && live) {
+            // No sound card in a smoke test. Move the music on by hand.
+            std::vector<float> step;
+            engine.renderOffline(1.f / 60, step, true);
+        }
         if (smokeTestFrames > 0 && framesRendered >= smokeTestFrames) {
             if (!TempleRenderer::saveFramebufferPng(smokePngPath, fbW, fbH)) return 1;
             glfwSwapBuffers(window);
@@ -280,6 +389,7 @@ int main(int argc, char** argv) {
         glfwSwapBuffers(window);
     }
 
+    liveServer.stop();
     engine.stopRealtimeAudio();
     if (engine.recorder().recording()) saveTake(engine, ui);
     ImGui_ImplOpenGL3_Shutdown();

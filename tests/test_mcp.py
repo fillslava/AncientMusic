@@ -14,6 +14,7 @@ from render_score import Temple
 
 class ServerTests(unittest.TestCase):
     def setUp(self):
+        os.environ["TEMPLE_LIVE_PIPE"] = f"ancient-temple-test-{os.getpid()}"  # Never touch a real session
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         options = {"exe": Path(os.environ["TEMPLE_MCP_EXE"])} if "TEMPLE_MCP_EXE" in os.environ else {}
@@ -112,6 +113,44 @@ class ServerTests(unittest.TestCase):
         self.call("simulate_vocal_resonance", freq_hz=108, duration_sec=0.8)
         self.call("compare_tuning_432_vs_440", vocal_freq_hz=108, duration_sec=1.5)
         self.assertEqual(self.call("get_temple_state")["reference_a4_hz"], 435)
+
+    def test_music_lab(self):
+        guide = self.call("describe_music_lab")
+        names = [p["name"] for p in guide["ready_made_patches"]]
+        self.assertGreaterEqual(len(names), 8)
+        idea = self.call("surprise_patch", seed=5)["patch"]
+        self.assertEqual(idea, self.call("surprise_patch", seed=5)["patch"])
+        self.assertNotEqual(idea, self.call("surprise_patch", seed=6)["patch"])
+        state = self.call("get_temple_state")
+        def render(**args):
+            take = self.call("render_patch", duration_sec=3, **args)
+            self.assertGreater(take["metrics"]["peak_dbfs"], -40)
+            self.assertNotIn("warning", take)
+            return Path(take["wav_path"]).read_bytes()
+        self.assertEqual(render(patch=idea), render(patch=idea))
+        render(name=names[0])
+        self.assertEqual(self.call("get_temple_state"), state)
+        with self.assertRaisesRegex(ValueError, "reader.mode"):
+            self.call("render_patch", patch={"reader": {"mode": "spiral"}})
+        with self.assertRaisesRegex(ValueError, "either patch or name"):
+            self.call("render_patch")
+
+    def test_scale_and_strings(self):
+        self.call("set_tuning", scale="bhupali", root="D")
+        state = self.call("get_temple_state")
+        self.assertEqual((state["scale"], state["scale_root"]), ("bhupali", "D"))
+        self.assertEqual({p["note"].rstrip("0123456789") for p in state["pillars"]} - {"D", "E", "F#", "A", "B"}, set())
+        self.call("set_pillar_instrument", instrument="plucked_string", hardness=.9)
+        self.call("set_room_acoustics", sound_speed=120, sympathy=0)
+        with self.assertRaises(ValueError):
+            self.call("set_room_acoustics", sound_speed=5)
+        with self.assertRaises(ValueError):
+            self.call("set_tuning", scale="nope")
+        self.assertGreater(self.call("simulate_strike_experiment", pillar_ids=[39], duration_sec=1)["metrics"]["peak_dbfs"], -40)
+
+    def test_live_tools_explain_a_closed_app(self):
+        with self.assertRaisesRegex(ValueError, "not running"):
+            self.call("live_status")
 
 
 if __name__ == "__main__":

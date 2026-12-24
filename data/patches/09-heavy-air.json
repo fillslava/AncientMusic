@@ -1,0 +1,16 @@
+{
+  "patch": 1,
+  "name": "Heavy Air",
+  "note": "Sound crawls at 95 metres per second, so distance becomes rhythm. Move around: the beat changes with every step.",
+  "temple": "belur",
+  "listener": [-7, 4, -30],
+  "tuning": {"scale": "durga", "root": "G"},
+  "instruments": {"all": "plucked_string", "temple_drum": ["ring 4"], "glass_mallet": ["ring 3"]},
+  "voice": {"hardness": 0.7, "shimmer": 0.2, "decay_scale": 0.8},
+  "tempo": {"bpm": 80},
+  "play": true,
+  "seed": 95,
+  "reader": {"mode": "ripple", "beats": 8, "snap": 2, "density": 3, "chance": 0.6, "level": 0.45, "around_listener": false},
+  "drone": {"on": false, "level": 0.3},
+  "room": {"sound_speed": 95, "early_gain": 0.6, "reverb_wet": 0.45, "sympathy": 0.5}
+}

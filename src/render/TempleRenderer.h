@@ -42,7 +42,10 @@ public:
                 const TelemetrySnapshot& telemetry,
                 const VerticalWaveField& waveField,
                 int selectedPillarIdx,
-                const CameraState& camera);
+                const CameraState& camera,
+                const LabSettings& lab,
+                float saHz,
+                float timeSec);
 
     // Ray-pick a pillar index (-1 if none) from screen coordinates
     int pickPillar(double mouseX, double mouseY, int winW, int winH,
@@ -64,6 +67,23 @@ private:
         int vertexCount = 0;
     };
 
+    // Off-screen image with headroom above white, resolved from 4x multisampling
+    struct Target { unsigned int fbo = 0, tex = 0; int w = 0, h = 0; };
+    bool resizeTargets(int width, int height);
+    void freeTargets();
+    void finish(int width, int height, const CameraState& camera);
+
+    // Colored triangles made of light, rebuilt every frame
+    struct LightVertex { glm::vec3 position; glm::vec4 color; };
+    void lightQuad(glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec4 ab, glm::vec4 cd);
+    void lightQuad(const LightVertex (&corner)[4]);
+    void lightRing(glm::vec3 center, float radius, float width, glm::vec4 color);
+    void addPlayheads(const TempleModel& temple, const TelemetrySnapshot& telemetry,
+                      const LabSettings& lab, float saHz);
+    void addSunShafts();
+    void drawLight(const glm::mat4& vp);
+    void setLamps(unsigned int program) const;
+
     void destroyMeshes();
     MeshGpu buildPillarMesh(const PillarSpec& spec, TemplePresetId site);
     MeshGpu buildUnitRingLine(int segments);
@@ -75,7 +95,21 @@ private:
     unsigned int hallProg_ = 0;
     unsigned int pillarProg_ = 0;
     unsigned int basicProg_ = 0;
+    unsigned int lightProg_ = 0;
+    unsigned int dustProg_ = 0;
+    unsigned int blurProg_ = 0;
+    unsigned int finishProg_ = 0;
     unsigned int waveTex_ = 0;
+
+    unsigned int sceneFbo_ = 0, sceneColor_ = 0, sceneDepth_ = 0;
+    Target flat_{}, glow_[4]{};
+    int targetW_ = 0, targetH_ = 0;
+    bool targetsFailed_ = false;
+    MeshGpu lightMesh_{};
+    std::vector<LightVertex> light_;
+    float exposure_ = 1.0f;
+    glm::vec4 lamps_[16]{};
+    glm::vec3 lampColors_[16]{};
 
     std::vector<MeshGpu> pillarMeshes_;
     MeshGpu ringLineMesh_{};

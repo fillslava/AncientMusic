@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(AncientTempleSynth VERSION 0.3.0 LANGUAGES C CXX)
+project(AncientTempleSynth VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -86,8 +86,11 @@ target_link_libraries(imgui_lib PUBLIC glfw)
 # ==============================================================================
 add_library(temple_core STATIC
     src/core/TempleModel.cpp
+    src/core/MusicLab.cpp
     src/core/Sequencer.cpp
     src/core/Score.cpp
+    src/core/Patch.cpp
+    src/live/LiveLink.cpp
     src/dsp/PillarVoice.cpp
     src/dsp/TempleAcoustics3D.cpp
     src/dsp/MicResonator.cpp
@@ -103,7 +106,7 @@ target_link_libraries(temple_core PUBLIC
     glm::glm
 )
 if(WIN32)
-    target_link_libraries(temple_core PUBLIC ole32 uuid)
+    target_link_libraries(temple_core PUBLIC ole32 uuid advapi32)
 endif()
 
 # ==============================================================================
@@ -114,6 +117,7 @@ add_executable(temple_app
     src/render/Architecture.cpp
     src/app/UiPanels.cpp
     src/app/Performance.cpp
+    src/app/Inspector.cpp
     src/app/main_app.cpp
 )
 target_link_libraries(temple_app PRIVATE
@@ -148,9 +152,14 @@ target_link_libraries(temple_tests PRIVATE
 foreach(datafile IN ITEMS belur-42-pillars.json temples.json river-of-steps.json first-phrase.json)
     configure_file(data/${datafile} data/${datafile} COPYONLY)
 endforeach()
+file(GLOB PATCH_FILES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} data/patches/*.json)
+foreach(patchfile IN LISTS PATCH_FILES)
+    configure_file(${patchfile} ${patchfile} COPYONLY)
+endforeach()
 
 enable_testing()
-add_test(NAME temple_core_checks COMMAND temple_tests)
+add_test(NAME temple_hall_checks COMMAND temple_tests hall)
+add_test(NAME temple_lab_checks COMMAND temple_tests lab)
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME temple_mcp_checks COMMAND ${Python3_EXECUTABLE}

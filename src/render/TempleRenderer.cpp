@@ -1,6 +1,7 @@
 #include "render/TempleRenderer.h"
 #include "render/Shaders.h"
 #include "render/Architecture.h"
+#include "render/PitchColor.h"
 #include "render/SiteShaders.h"
 #include "render/gl_loader.h"
 
@@ -129,6 +130,10 @@ bool TempleRenderer::initialize() {
     hallProg_ = compileProgram(shaders::kHallVert, shaders::kHallFrag);
     pillarProg_ = compileProgram(shaders::kPillarVert, shaders::kPillarFrag);
     basicProg_ = compileProgram(shaders::kBasicVert, shaders::kBasicFrag);
+    lightProg_ = compileProgram(shaders::kLightVert, shaders::kLightFrag);
+    dustProg_ = compileProgram(shaders::kDustVert, shaders::kDustFrag);
+    blurProg_ = compileProgram(shaders::kScreenVert, shaders::kBlurFrag);
+    finishProg_ = compileProgram(shaders::kScreenVert, shaders::kFinishFrag);
 
     // Dynamic 2D R32F wave texture: width = 64 vertical tiers, height = kMaxPillars
     waveTexBuffer_.assign(static_cast<size_t>(kVerticalTiers) * kMaxPillars, 0.0f);
@@ -143,7 +148,17 @@ bool TempleRenderer::initialize() {
 
     ringLineMesh_ = buildUnitRingLine(64);
     ribbonMesh_ = buildVerticalRibbonMesh();
-    return siteProg_ != 0 && hallProg_ != 0 && pillarProg_ != 0 && basicProg_ != 0;
+    glx::glGenVertexArrays(1, &lightMesh_.vao);
+    glx::glGenBuffers(1, &lightMesh_.vbo);
+    glx::glBindVertexArray(lightMesh_.vao);
+    glx::glBindBuffer(GL_ARRAY_BUFFER, lightMesh_.vbo);
+    glx::glEnableVertexAttribArray(0);
+    glx::glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(LightVertex), nullptr);
+    glx::glEnableVertexAttribArray(1);
+    glx::glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(LightVertex),
+                               reinterpret_cast<void*>(offsetof(LightVertex, color)));
+    glx::glBindVertexArray(0);
+    return siteProg_ && hallProg_ && pillarProg_ && basicProg_ && lightProg_ && dustProg_ && blurProg_ && finishProg_;
 }
 
 void TempleRenderer::destroyMeshes() {
@@ -168,6 +183,10 @@ void TempleRenderer::shutdown() {
     };
     freeMesh(ringLineMesh_);
     freeMesh(ribbonMesh_);
+    freeMesh(lightMesh_);
+    freeTargets();
+    for (auto* prog : {&lightProg_, &dustProg_, &blurProg_, &finishProg_})
+        if (*prog) { glx::glDeleteProgram(*prog); *prog = 0; }
     if (waveTex_) { glDeleteTextures(1, &waveTex_); waveTex_ = 0; }
     if (siteProg_) { glx::glDeleteProgram(siteProg_); siteProg_ = 0; }
     if (hallProg_) { glx::glDeleteProgram(hallProg_); hallProg_ = 0; }
@@ -350,25 +369,277 @@ void TempleRenderer::rebuildForTemple(const TempleModel& temple) {
     glx::glBindVertexArray(0);
 }
 
+void TempleRenderer::freeTargets() {
+    auto drop = [](Target& t) {
+        if (t.fbo) glx::glDeleteFramebuffers(1, &t.fbo);
+        if (t.tex) glDeleteTextures(1, &t.tex);
+        t = {};
+    };
+    drop(flat_);
+    for (auto& t : glow_) drop(t);
+    if (sceneFbo_) glx::glDeleteFramebuffers(1, &sceneFbo_);
+    if (sceneColor_) glx::glDeleteRenderbuffers(1, &sceneColor_);
+    if (sceneDepth_) glx::glDeleteRenderbuffers(1, &sceneDepth_);
+    sceneFbo_ = sceneColor_ = sceneDepth_ = 0;
+    targetW_ = targetH_ = 0;
+}
+
+bool TempleRenderer::resizeTargets(int width, int height) {
+    if (targetsFailed_) return false;
+    if (width == targetW_ && height == targetH_) return true;
+    freeTargets();
+    const auto complete = [] { return glx::glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE; };
+    const int samples = static_cast<int64_t>(width) * height > 5'000'000 ? 2 : 4;
+    glx::glGenFramebuffers(1, &sceneFbo_);
+    glx::glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo_);
+    glx::glGenRenderbuffers(1, &sceneColor_);
+    glx::glBindRenderbuffer(GL_RENDERBUFFER, sceneColor_);
+    glx::glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA16F, width, height);
+    glx::glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, sceneColor_);
+    glx::glGenRenderbuffers(1, &sceneDepth_);
+    glx::glBindRenderbuffer(GL_RENDERBUFFER, sceneDepth_);
+    glx::glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, width, height);
+    glx::glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sceneDepth_);
+    bool ok = complete();
+    auto make = [&](Target& t, int w, int h) {
+        t.w = std::max(1, w);
+        t.h = std::max(1, h);
+        glGenTextures(1, &t.tex);
+        glBindTexture(GL_TEXTURE_2D, t.tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, t.w, t.h, 0, GL_RGBA, GL_FLOAT, nullptr);
+        for (GLenum side : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, side, GL_CLAMP_TO_EDGE);
+        for (GLenum filter : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, filter, GL_LINEAR);
+        glx::glGenFramebuffers(1, &t.fbo);
+        glx::glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+        glx::glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.tex, 0);
+        ok = ok && complete();
+    };
+    make(flat_, width, height);
+    for (int i = 0; i < 4; ++i) make(glow_[i], width >> (i < 2 ? 1 : 3), height >> (i < 2 ? 1 : 3));
+    glx::glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    targetW_ = width;
+    targetH_ = height;
+    if (!ok) {
+        // Old driver: draw straight to the window, without glow.
+        std::cerr << "HDR image unavailable. Drawing without glow.\n";
+        freeTargets();
+        targetsFailed_ = true;
+    }
+    return ok;
+}
+
+void TempleRenderer::finish(int width, int height, const CameraState& camera) {
+    glx::glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFbo_);
+    glx::glBindFramebuffer(GL_DRAW_FRAMEBUFFER, flat_.fbo);
+    glx::glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glx::glBindVertexArray(lightMesh_.vao); // The screen triangle needs no vertex data
+    glx::glActiveTexture(GL_TEXTURE0);
+
+    glx::glUseProgram(blurProg_);
+    glx::glUniform1i(glx::glGetUniformLocation(blurProg_, "image"), 0);
+    const GLint stride = glx::glGetUniformLocation(blurProg_, "stride");
+    const GLint threshold = glx::glGetUniformLocation(blurProg_, "threshold");
+    auto blur = [&](const Target& from, const Target& to, float dx, float dy, float cut) {
+        glx::glBindFramebuffer(GL_FRAMEBUFFER, to.fbo);
+        glViewport(0, 0, to.w, to.h);
+        glBindTexture(GL_TEXTURE_2D, from.tex);
+        glx::glUniform2f(stride, dx / to.w, dy / to.h);
+        glx::glUniform1f(threshold, cut);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    };
+    blur(flat_, glow_[1], 1, 0, .82f);
+    blur(glow_[1], glow_[0], 0, 1, 0);
+    blur(glow_[0], glow_[2], 1, 0, 0);
+    for (int pass = 0; pass < 2; ++pass) {
+        blur(glow_[2], glow_[3], 0, 1.f + pass, 0);
+        blur(glow_[3], glow_[2], 1.f + pass, 0, 0);
+    }
+
+    glx::glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, width, height);
+    glx::glUseProgram(finishProg_);
+    const char* names[] = {"image", "near", "wide"};
+    const unsigned int textures[] = {flat_.tex, glow_[0].tex, glow_[2].tex};
+    for (int i = 0; i < 3; ++i) {
+        glx::glActiveTexture(GL_TEXTURE0 + i);
+        glBindTexture(GL_TEXTURE_2D, textures[i]);
+        glx::glUniform1i(glx::glGetUniformLocation(finishProg_, names[i]), i);
+    }
+    glx::glUniform1f(glx::glGetUniformLocation(finishProg_, "vignette"), camera.plan ? 0.f : .55f);
+    glx::glUniform1f(glx::glGetUniformLocation(finishProg_, "exposure"), exposure_ * (camera.walking || camera.plan ? 1.f : 1.2f));
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glx::glActiveTexture(GL_TEXTURE0);
+    glx::glBindVertexArray(0);
+}
+
+void TempleRenderer::lightQuad(glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec4 ab, glm::vec4 cd) {
+    lightQuad({{a, ab}, {b, ab}, {c, cd}, {d, cd}});
+}
+
+void TempleRenderer::lightQuad(const LightVertex (&corner)[4]) {
+    for (int i : {0, 1, 2, 0, 2, 3}) light_.push_back(corner[i]);
+}
+
+// A flat band that is brightest in the middle and fades to both sides
+void TempleRenderer::lightRing(glm::vec3 center, float radius, float width, glm::vec4 color) {
+    const int n = std::clamp(static_cast<int>(radius * 14.f), 24, 96);
+    const glm::vec4 clear(glm::vec3(color), 0.f);
+    auto at = [&](int i, float r) {
+        const float a = 2.f * kPi * i / n;
+        return center + glm::vec3(std::cos(a), 0, std::sin(a)) * std::max(0.f, r);
+    };
+    for (int i = 0; i < n; ++i) {
+        lightQuad(at(i, radius), at(i + 1, radius), at(i + 1, radius + width), at(i, radius + width), color, clear);
+        lightQuad(at(i, radius), at(i + 1, radius), at(i + 1, radius - width), at(i, radius - width), color, clear);
+    }
+}
+
+void TempleRenderer::addPlayheads(const TempleModel& temple, const TelemetrySnapshot& telemetry,
+                                  const LabSettings& lab, float saHz) {
+    const auto& view = telemetry.lab;
+    if (!view.running || !lab.playing || lab.reader == ReaderMode::Off) return;
+    const glm::vec3 center(view.center.x, .05f, view.center.z);
+    const glm::vec3 warm(1.f, .80f, .42f);
+    const glm::vec4 bright(warm, .55f), faint(warm, 0.f);
+    const float tall = std::min(2.6f, .6f * temple.room().heightM);
+    const glm::vec3 up(0, tall, 0);
+    if (lab.reader == ReaderMode::Radar) {
+        const int arms = std::clamp(lab.arms, 1, 8);
+        for (int arm = 0; arm < arms; ++arm) {
+            const float angle = 2.f * kPi * (view.phase + static_cast<float>(arm) / arms);
+            auto tip = [&](float a) { return center + glm::vec3(std::cos(a), 0, std::sin(a)) * view.reach; };
+            // The sheet fades in over the first steps, so it never cuts the view at its axis.
+            const glm::vec3 near = glm::mix(center, tip(angle), std::min(1.f, 2.2f / view.reach));
+            lightQuad({{center, faint}, {near, bright}, {near + up, faint}, {center + up, faint}});
+            lightQuad(near, tip(angle), tip(angle) + up, near + up, bright, faint);
+            // The trail shows where the arm has just been.
+            const float back = (lab.reverse ? 1.f : -1.f) * std::min(.9f, 4.f / arms) / 16.f;
+            for (int i = 0; i < 16; ++i) {
+                auto fade = [&](int k) { return glm::vec4(warm, .16f * (1.f - k / 16.f)); };
+                const glm::vec3 a = tip(angle + back * i), b = tip(angle + back * (i + 1));
+                light_.push_back({center, fade(i)});
+                light_.push_back({a, fade(i)});
+                light_.push_back({b, fade(i + 1)});
+            }
+        }
+    } else if (lab.reader == ReaderMode::Ripple) {
+        const float r = view.phase * view.reach;
+        lightRing(center, r, .35f, bright);
+        for (int i = 0; i < 96; ++i) {
+            auto at = [&](int k) { const float a = 2.f * kPi * k / 96; return center + glm::vec3(std::cos(a), 0, std::sin(a)) * r; };
+            lightQuad(at(i), at(i + 1), at(i + 1) + .45f * up, at(i) + .45f * up, glm::vec4(warm, .34f), faint);
+        }
+    } else if (lab.reader == ReaderMode::Sweep) {
+        const float a = lab.sweepAngle * kPi / 180.f;
+        const glm::vec3 along(std::cos(a), 0, std::sin(a)), side(-along.z, 0, along.x);
+        float wide = 1.f;
+        for (const auto& p : temple.pillars())
+            wide = std::max(wide, std::abs(glm::dot(glm::vec3(p.position.x, 0, p.position.z) - center * glm::vec3(1, 0, 1), side)));
+        const glm::vec3 mid = center + along * (view.sweepFrom + 2.f * view.reach * view.phase);
+        const glm::vec3 l = mid - side * (wide + .8f), r = mid + side * (wide + .8f);
+        lightQuad(l, r, r + up, l + up, bright, faint);
+        const glm::vec3 trail = along * (lab.reverse ? 2.2f : -2.2f);
+        lightQuad(l, r, r + trail, l + trail, glm::vec4(warm, .20f), faint);
+    } else if (lab.reader == ReaderMode::Carving && view.carvedPillar < static_cast<int>(temple.pillars().size())) {
+        const auto& p = temple.pillars()[view.carvedPillar];
+        const glm::vec3 foot(p.position.x, 0, p.position.z);
+        const float reach = p.baseRadiusM * 1.75f + .1f;
+        lightRing(foot + glm::vec3(0, p.heightM * view.phase, 0), reach, .22f, glm::vec4(warm, .95f));
+        for (int i = 0; i < view.carvedCount; ++i) {
+            const auto& note = view.carved[i];
+            const float hz = note.pillar < static_cast<int>(telemetry.pillarFreqsHz.size()) ? telemetry.pillarFreqsHz[note.pillar] : saHz;
+            const float near = std::abs(note.height - view.phase);
+            const glm::vec4 c(pitchColor(hz, saHz), .16f + .8f * std::exp(-near * 40.f));
+            lightRing(foot + glm::vec3(0, p.heightM * note.height, 0), reach, .05f, c);
+        }
+    }
+}
+
+// Morning sun through the lattice windows of Belur, as thin sheets of lit dust
+void TempleRenderer::addSunShafts() {
+    const glm::vec3 fall = glm::vec3(-.83f, -.42f, .56f) * 5.2f;
+    const glm::vec4 lit(1.f, .78f, .46f, .050f), gone(1.f, .72f, .4f, 0.f);
+    for (int bay = -2; bay <= 2; ++bay)
+        for (int k = 0; k < 4; ++k) {
+            const float at = 4.8f * bay - 1.35f + .9f * k;
+            const glm::vec3 a(at, 1.15f, -11.9f), b(at, 3.7f, -11.9f);
+            lightQuad(a, b, b + fall, a + fall, lit, gone);
+            if (bay == 0) continue; // The door has its own light
+            const glm::vec3 c(11.9f, 1.15f, at), d(11.9f, 3.7f, at);
+            lightQuad(c, d, d + fall, c + fall, lit, gone);
+        }
+    const glm::vec4 door(1.f, .84f, .56f, .075f);
+    for (int k = -2; k <= 2; ++k) {
+        const glm::vec3 a(11.5f, .1f, k * .5f), b(11.5f, 3.f, k * .5f);
+        lightQuad(a, b, b + fall * 1.2f, a + fall * 1.2f, door, gone);
+    }
+}
+
+void TempleRenderer::drawLight(const glm::mat4& vp) {
+    if (light_.empty()) return;
+    glx::glUseProgram(lightProg_);
+    glx::glUniformMatrix4fv(glx::glGetUniformLocation(lightProg_, "vp"), 1, GL_FALSE, glm::value_ptr(vp));
+    glx::glBindVertexArray(lightMesh_.vao);
+    glx::glBindBuffer(GL_ARRAY_BUFFER, lightMesh_.vbo);
+    glx::glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(light_.size() * sizeof(LightVertex)), light_.data(), GL_DYNAMIC_DRAW);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+    glDepthMask(GL_FALSE);
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(light_.size()));
+    glDepthMask(GL_TRUE);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    light_.clear();
+}
+
+void TempleRenderer::setLamps(unsigned int program) const {
+    glx::glUniform4fv(glx::glGetUniformLocation(program, "lamps[0]"), 16, glm::value_ptr(lamps_[0]));
+    glx::glUniform3fv(glx::glGetUniformLocation(program, "lampColors[0]"), 16, glm::value_ptr(lampColors_[0]));
+}
+
 void TempleRenderer::render(int fbWidth,
                             int fbHeight,
                             const TempleModel& temple,
                             const TelemetrySnapshot& telemetry,
                             const VerticalWaveField& waveField,
                             int selectedPillarIdx,
-                            const CameraState& camera) {
+                            const CameraState& camera,
+                            const LabSettings& lab,
+                            float saHz,
+                            float timeSec) {
     if (fbWidth <= 0 || fbHeight <= 0) return;
 
+    const bool hdr = resizeTargets(fbWidth, fbHeight);
+    glx::glBindFramebuffer(GL_FRAMEBUFFER, hdr ? sceneFbo_ : 0);
     glViewport(0, 0, fbWidth, fbHeight);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glClearColor(0.055f, 0.052f, 0.068f, 1.0f);
+    if (hdr) glClearColor(0, 0, 0, 0); // finish() paints the dusk behind
+    else glClearColor(0.055f, 0.052f, 0.068f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     const float aspect = static_cast<float>(fbWidth) / static_cast<float>(fbHeight);
     glm::mat4 vp = camera.projMatrix(aspect) * camera.viewMatrix();
     glm::vec3 camPos = camera.position();
+
+    // Belur is lit by small openings, so the eye opens up there.
+    exposure_ = temple.presetId() == TemplePresetId::Belur42 ? 1.22f
+              : temple.presetId() == TemplePresetId::Halebidu125 ? 1.14f : 1.0f;
+
+    // The sixteen loudest pillars become light sources.
+    std::vector<std::pair<float, int>> loud;
+    for (size_t i = 0; i < telemetry.pillarEnvelopes.size() && i < temple.pillars().size(); ++i)
+        if (telemetry.pillarEnvelopes[i] > .004f) loud.push_back({telemetry.pillarEnvelopes[i], static_cast<int>(i)});
+    std::sort(loud.rbegin(), loud.rend());
+    for (int k = 0; k < 16; ++k) {
+        lamps_[k] = {};
+        if (k >= static_cast<int>(loud.size())) continue;
+        const auto [level, i] = loud[k];
+        const auto& p = temple.pillars()[i];
+        lamps_[k] = {p.position.x, p.position.z, std::min(1.f, level * 3.f), 0};
+        lampColors_[k] = pitchColor(i < static_cast<int>(telemetry.pillarFreqsHz.size()) ? telemetry.pillarFreqsHz[i] : saHz, saHz);
+    }
 
     // 1. Upload live vertical wave amplitudes (64 tiers x numPillars) to GPU texture
     const size_t numPillars = std::min<size_t>(temple.pillars().size(), kMaxPillars);
@@ -399,10 +670,11 @@ void TempleRenderer::render(int fbWidth,
             const auto& p=temple.pillars()[i];
             glx::glUniform3f(base+static_cast<GLint>(i),p.position.x,p.position.z,p.baseRadiusM);
         }
+        setLamps(hallProg_);
         glx::glBindVertexArray(ringLineMesh_.vao);
         glDrawArrays(GL_TRIANGLES, 0, camera.walking ? 36 : 6);
-        glx::glUseProgram(basicProg_);
-    } else {
+    }
+    {
         glx::glUseProgram(siteProg_);
         glx::glUniformMatrix4fv(glx::glGetUniformLocation(siteProg_,"vp"),1,GL_FALSE,glm::value_ptr(vp));
         glx::glUniform3f(glx::glGetUniformLocation(siteProg_,"eye"),camPos.x,camPos.y,camPos.z);
@@ -418,6 +690,7 @@ void TempleRenderer::render(int fbWidth,
             const auto& s=temple.bluestones()[j];
             glx::glUniform4f(base+static_cast<GLint>(numPillars)+j,s.position.x,s.position.z,.4f,s.height);
         }
+        setLamps(siteProg_);
         glx::glBindVertexArray(siteMesh_.vao);
         bool showRoof = camera.walking || (temple.presetId()==TemplePresetId::Stonehenge && camera.pitch<1.38f);
         glDrawArrays(GL_TRIANGLES,0,showRoof ? siteMesh_.vertexCount : cutawayCount_);
@@ -437,25 +710,6 @@ void TempleRenderer::render(int fbWidth,
         glLineWidth(1.0f);
     }
 
-    // 3. Expanding 3D acoustic wavefront rings traveling across the temple floor
-    glx::glBindVertexArray(ringLineMesh_.vao);
-    for (const auto& wf : telemetry.activeWavefronts) {
-        float age = static_cast<float>(telemetry.audioTimeSec - wf.startTimeSec);
-        if (age < 0.0f || age > 3.2f) continue;
-        // Visual propagation velocity scaled so sound crossing a 24m hall is clearly visible (~7.5 m/s visual)
-        float radius = 0.45f + age * 7.5f;
-        float alpha = std::clamp((1.0f - age / 3.2f) * wf.amplitude * 0.75f, 0.0f, 0.85f);
-        glm::mat4 rm = glm::translate(glm::mat4(1.0f), glm::vec3(wf.origin.x, 0.04f, wf.origin.z)) *
-                       glm::scale(glm::mat4(1.0f), glm::vec3(radius, 1.0f, radius));
-        glx::glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(rm));
-        if (wf.pillarId < 0) {
-            glx::glUniform4f(locColor, 0.30f, 0.96f, 0.75f, alpha); // Singer voice wave
-        } else {
-            glx::glUniform4f(locColor, 1.0f, 0.78f, 0.32f, alpha);  // Pillar resonance wave
-        }
-        glDrawArrays(GL_LINE_STRIP, 0, ringLineMesh_.vertexCount);
-    }
-
     // 4. Render all 3D Temple Pillars with live vertical sound-wave displacement & glow
     glx::glUseProgram(pillarProg_);
     glx::glUniform1i(glx::glGetUniformLocation(pillarProg_,"uSite"), static_cast<int>(temple.presetId()));
@@ -464,6 +718,8 @@ void TempleRenderer::render(int fbWidth,
     glx::glUniform1i(glx::glGetUniformLocation(pillarProg_, "uWaveTex"), 0);
     glx::glUniform1i(glx::glGetUniformLocation(pillarProg_, "uMaxPillars"), kMaxPillars);
     glx::glUniform1f(glx::glGetUniformLocation(pillarProg_, "uWaveScale"), 0.025f);
+    setLamps(pillarProg_);
+    GLint locPitch = glx::glGetUniformLocation(pillarProg_, "uPitchColor");
 
     GLint locOrigin = glx::glGetUniformLocation(pillarProg_, "uPillarOrigin");
     GLint locIdx = glx::glGetUniformLocation(pillarProg_, "uPillarIndex");
@@ -492,6 +748,8 @@ void TempleRenderer::render(int fbWidth,
         glx::glUniform1f(locEnv, std::clamp(env * 3.5f, 0.0f, 1.0f));
         glx::glUniform1f(locSel, (static_cast<int>(i) == selectedPillarIdx) ? 1.0f : 0.0f);
         glx::glUniform1f(locSymp, isSymp ? 1.0f : 0.0f);
+        const glm::vec3 tint = pitchColor(i < telemetry.pillarFreqsHz.size() ? telemetry.pillarFreqsHz[i] : saHz, saHz);
+        glx::glUniform3f(locPitch, tint.r, tint.g, tint.b);
 
         glx::glBindVertexArray(pillarMeshes_[i].vao);
         glDrawElements(GL_TRIANGLES, pillarMeshes_[i].indexCount, GL_UNSIGNED_INT, nullptr);
@@ -527,7 +785,38 @@ void TempleRenderer::render(int fbWidth,
         glLineWidth(1.0f);
     }
 
+    // 6. Light in the air, last because it covers nothing: wavefronts in the color of
+    // their note, the playhead of the music lab, sun shafts and dust
+    const bool indoors = camera.walking && temple.presetId() != TemplePresetId::ElCastillo &&
+                         temple.presetId() != TemplePresetId::Stonehenge;
+    if (indoors && temple.presetId() == TemplePresetId::Belur42) addSunShafts();
+    for (const auto& wf : telemetry.activeWavefronts) {
+        const float age = static_cast<float>(telemetry.audioTimeSec - wf.startTimeSec);
+        if (age < 0.0f || age > 3.2f) continue;
+        // Slowed down from 343 m/s so that a wave can be seen crossing the hall
+        const float left = 1.0f - age / 3.2f;
+        const float alpha = std::clamp(left * left * wf.amplitude * .62f, 0.0f, .8f);
+        const glm::vec3 c = wf.pillarId < 0 ? glm::vec3(.30f, .96f, .75f) : pitchColor(wf.freqHz, saHz);
+        lightRing({wf.origin.x, .045f, wf.origin.z}, .45f + age * 7.5f, .10f + .13f * age, glm::vec4(c, alpha));
+    }
+    addPlayheads(temple, telemetry, lab, saHz);
+    drawLight(vp);
+    if (indoors) {
+        glEnable(GL_PROGRAM_POINT_SIZE);
+        glx::glUseProgram(dustProg_);
+        glx::glUniformMatrix4fv(glx::glGetUniformLocation(dustProg_, "vp"), 1, GL_FALSE, glm::value_ptr(vp));
+        glx::glUniform3f(glx::glGetUniformLocation(dustProg_, "eye"), camPos.x, camPos.y, camPos.z);
+        glx::glUniform1f(glx::glGetUniformLocation(dustProg_, "time"), timeSec);
+        glx::glBindVertexArray(lightMesh_.vao);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+        glDepthMask(GL_FALSE);
+        glDrawArrays(GL_POINTS, 0, 420);
+        glDepthMask(GL_TRUE);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    }
+
     glx::glBindVertexArray(0);
+    if (hdr) finish(fbWidth, fbHeight, camera);
 }
 
 int TempleRenderer::pickPillar(double mouseX, double mouseY, int winW, int winH,

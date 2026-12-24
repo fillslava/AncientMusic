@@ -1,0 +1,23 @@
+{
+  "patch": 1,
+  "name": "Night Drums",
+  "note": "Rows of 16, 12, 10 and 7 steps drift apart and meet again after 420 beats. Mute rows to hear each cycle.",
+  "temple": "belur",
+  "listener": [1.5, 1, 2.6],
+  "tuning": {"scale": "bhairavi", "root": "A"},
+  "instruments": {"all": "modal_bell", "temple_drum": [31, 11, 37], "plucked_string": [19, 20, 27, 33], "glass_mallet": [39, 40, 41, 42]},
+  "voice": {"hardness": 0.65, "shimmer": 0.15, "decay_scale": 0.7},
+  "tempo": {"bpm": 104, "swing": 0.25},
+  "play": true,
+  "seed": 11,
+  "grid": [
+    {"pillar": 31, "steps": "X.....x...x....."},
+    {"pillar": 37, "steps": "..x..x..o..x"},
+    {"pillar": 11, "steps": "....X.......X.oo"},
+    {"pillar": 19, "steps": "x...o..x.."},
+    {"pillar": 39, "steps": "o..x..o"},
+    {"pillar": 32, "steps": "........x.......", "chance": 0.6}
+  ],
+  "drone": {"on": false, "level": 0.3},
+  "room": {"reverb_wet": 0.42, "sympathy": 0.25}
+}

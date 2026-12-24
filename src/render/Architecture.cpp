@@ -9,7 +9,7 @@ using V = glm::vec3;
 constexpr float pi = 3.14159265f;
 enum Material {
     Sky, Grass, Pavement, Soapstone, Frieze, Bronze, Lotus, Lattice,
-    Limestone, Step, Dark, Sarsen, Bluestone, Rug, Plaster, Red, Glass, Dome, Lamp, Foliage, Roof, Schist
+    Limestone, Step, Dark, Sarsen, Bluestone, Rug, Plaster, Red, Glass, Dome, Lamp, Foliage, Roof, Schist, Daylight
 };
 
 V radial(float a) { return {std::cos(a),0,std::sin(a)}; }
@@ -97,6 +97,151 @@ struct Builder : Architecture {
             }
         }
         oval(p+V{-1.14f,.95f,0},{.13f,.19f,.13f},Bronze);
+    }
+
+    void beam(V a, V b, float bottom, float height, float width, Material m) {
+        const V d=b-a;
+        box(.5f*(a+b)+up(bottom),{glm::length(d),height,width},m,std::atan2(d.z,d.x));
+    }
+
+    // A dancer leaning from the capital under a small canopy of leaves.
+    void madanika(V foot, V lean) {
+        const V side{-lean.z,0,lean.x};
+        const float tilt=lean.x>0 ? -.42f : .42f;
+        auto part=[&](float out, float height, float across, V size, Material m) {
+            oval(foot+lean*out+side*across+up(height),size,m,tilt);
+        };
+        part(.02f,.05f,0,{.13f,.045f,.15f},Frieze);
+        for (float s : {-1.f,1.f}) part(.07f,.22f,.045f*s,{.045f,.17f,.045f},Schist);
+        part(.13f,.41f,.02f,{.085f,.09f,.105f},Schist);
+        part(.18f,.55f,-.01f,{.062f,.10f,.075f},Schist);
+        part(.21f,.64f,0,{.075f,.05f,.10f},Schist);
+        part(.26f,.76f,.02f,{.055f,.068f,.055f},Schist);
+        part(.27f,.83f,.02f,{.045f,.05f,.045f},Bronze);
+        part(.23f,.58f,.12f,{.03f,.10f,.03f},Schist);
+        part(.25f,.72f,-.13f,{.03f,.12f,.03f},Schist);
+        for (int i=0;i<11;++i) {
+            const float a=pi*(i+.5f)/11;
+            part(.30f,.74f+.21f*std::sin(a),.22f*std::cos(a),{.035f,.036f,.036f},i%2 ? Frieze : Soapstone);
+        }
+        part(.25f,.98f,0,{.13f,.03f,.16f},Frieze);
+    }
+
+    // Belur's columned hall. The hall shader paints floor, walls and ceiling. These
+    // pieces add everything with real depth.
+    void navaranga(const TempleModel& temple) {
+        const auto& room=temple.room();
+        // Star-cornered platform, seen from outside
+        for (int i=0;i<3;++i) {
+            const float w=25.2f+1.4f*i, y=-.45f*(i+1);
+            // Each side steps outward twice towards its middle.
+            for (V s : {V{w,0,w}, V{w+1.5f,0,w*.68f}, V{w*.68f,0,w+1.5f}, V{w+3,0,w*.36f}, V{w*.36f,0,w+3}}) {
+                box({0,y,0},{s.x,.36f,s.z},i%2 ? Frieze : Soapstone);
+                box({0,y+.36f,0},{s.x+.3f,.086f,s.z+.3f},Frieze);
+            }
+        }
+        for (int i=0;i<5;++i)
+            box({14.45f+.46f*i,-1.35f,0},{.5f,1.35f-.25f*(i+1),4.4f},Soapstone);
+        for (float s : {-1.f,1.f}) {
+            box({0,0,s*12.25f},{25,.72f,.42f},Frieze);
+            box({-12.25f,0,s*7.4f},{.42f,.72f,10.2f},Frieze);
+            box({12.25f,0,s*7.2f},{.42f,.72f,10.6f},Frieze);
+        }
+        // East doorway and west shrine: nested frames around an opening
+        for (float wall : {1.f,-1.f}) {
+            const float x=wall*11.98f;
+            for (int i=0;i<5;++i) {
+                const float half=1.92f-.17f*i, h=3.72f-.17f*i, in=wall*.13f*(4-i);
+                for (float s : {-1.f,1.f}) {
+                    box({x-in,0,s*half},{.26f,h,.18f},i%2 ? Frieze : Soapstone);
+                    if (i==2) box({x-in-wall*.05f,0,s*half},{.3f,.62f,.3f},Frieze);
+                }
+                box({x-in,h-.02f,0},{.26f,.18f,2*half+.18f},i%2 ? Frieze : Soapstone);
+            }
+            box({x-wall*.62f,3.9f,0},{.34f,.2f,4.6f},Frieze);
+            box({x-wall*.66f,4.1f,0},{.2f,.36f,3.4f},Soapstone,0,.8f);
+            box({x+wall*.01f,0,0},{.08f,3.0f,2.4f},wall>0 ? Daylight : Dark);
+            box({x-wall*.45f,0,0},{.7f,.12f,2.9f},Soapstone);
+        }
+        // Inside the shrine: a pedestal, a flame and a bronze arch of leaves
+        box({-11.65f,.12f,0},{.55f,.42f,1.25f},Soapstone);
+        box({-11.65f,.54f,0},{.62f,.08f,1.4f},Frieze);
+        ring({-11.6f,.62f,0},.13f,.12f,.05f,Bronze,24);
+        oval({-11.6f,.80f,0},{.045f,.13f,.045f},Lamp);
+        for (int i=0;i<15;++i) {
+            const float a=pi*(i-1)/12;
+            oval({-11.84f,1.55f+.62f*std::sin(a),.62f*std::cos(a)},{.04f,.075f,.075f},Bronze);
+        }
+        for (float s : {-1.f,1.f}) box({-11.84f,.62f,s*.66f},{.09f,.80f,.09f},Bronze);
+        for (float s : {-1.f,1.f}) {
+            // Lamp stands on both sides of the shrine
+            V p{-11.0f,0,s*2.35f};
+            ring(p,.24f,.22f,.06f,Bronze,24);
+            box(p,{.06f,1.05f,.06f},Bronze);
+            ring(p+up(1.02f),.19f,.17f,.05f,Bronze,24);
+            for (int i=0;i<5;++i)
+                oval(p+radial(2*pi*i/5)*.14f+up(1.12f),{.022f,.055f,.022f},Lamp);
+        }
+        cutaway();
+
+        // Architraves rest on the capitals and tie the rings together.
+        const auto& posts=temple.pillars();
+        std::vector<V> rings[4];
+        for (const auto& p : posts) rings[p.ring-1].push_back({p.position.x,0,p.position.z});
+        for (int k=0;k<4;++k) {
+            auto& r=rings[k];
+            std::sort(r.begin(),r.end(),[](V a,V b){ return std::atan2(a.z,a.x)<std::atan2(b.z,b.x); });
+            for (size_t i=0;i<r.size();++i) {
+                const V a=r[i], b=r[(i+1)%r.size()];
+                beam(a,b,4.5f,.31f,.40f,Soapstone);
+                beam(a,b,4.44f,.07f,.27f,Frieze);
+            }
+        }
+        for (int k=0;k<3;++k)
+            for (V a : rings[k+1]) {
+                V best=rings[k][0];
+                for (V b : rings[k]) if (glm::length(b-a)<glm::length(best-a)) best=b;
+                beam(a,best,4.52f,.28f,.32f,Soapstone);
+            }
+
+        // Lotus dome above the four central pillars, with its hanging bud
+        const V eye{0,room.heightM,0};
+        const float r=room.domeRadiusM, depth=room.domeDepthM;
+        canopy(eye,r,depth,Lotus);
+        for (int i=0;i<7;++i) {
+            const float t=.215f*i;
+            ring(eye+up(depth*std::sin(t)-.13f),r*std::cos(t)+.09f,.20f,.15f,i%2 ? Bronze : Frieze);
+        }
+        for (int i=0;i<16;++i)
+            oval(eye+radial(pi*i/8)*(r+.10f)-up(.05f),{.13f,.075f,.13f},i%2 ? Frieze : Lotus);
+        for (int tier=0;tier<4;++tier) {
+            const float y=depth-.22f-.24f*tier, w=.40f-.075f*tier;
+            ring(eye+up(y),w,w-.02f,.05f,tier%2 ? Frieze : Bronze,32);
+            for (int i=0;i<8;++i)
+                oval(eye+radial(pi*i/4+tier*.39f)*w*.86f+up(y-.03f),{w*.3f,.07f,w*.3f},Lotus);
+        }
+        oval(eye+up(depth-1.12f),{.10f,.19f,.10f},Bronze);
+
+        // Bracket figures lean toward the centre from each central pillar.
+        for (V p : rings[3]) {
+            const V in=-glm::normalize(p);
+            float girth=.4f;
+            for (const auto& post : posts)
+                if (post.ring==4 && std::abs(post.position.x-p.x)+std::abs(post.position.z-p.z)<.01f) girth=post.baseRadiusM;
+            for (float turn : {0.f,pi/2,-pi/2}) {
+                const V dir{in.x*std::cos(turn)-in.z*std::sin(turn),0,in.x*std::sin(turn)+in.z*std::cos(turn)};
+                madanika(p+dir*(girth*1.28f)+up(3.62f),dir);
+            }
+        }
+
+        // Eight oil lamps hang between the third and second ring.
+        for (int i=0;i<8;++i) {
+            const V p=radial(pi/8+i*pi/4)*6.9f;
+            box(p+up(3.06f),{.018f,1.74f,.018f},Bronze);
+            oval(p+up(2.98f),{.20f,.07f,.20f},Bronze);
+            ring(p+up(3.0f),.24f,.05f,.04f,Bronze,24);
+            for (int j=0;j<6;++j) oval(p+radial(j*pi/3)*.19f+up(3.08f),{.020f,.052f,.020f},Lamp);
+        }
     }
 
     void hoysala(const RoomGeometry& room) {
@@ -343,7 +488,10 @@ struct Builder : Architecture {
 
 Architecture buildArchitecture(const TempleModel& temple) {
     Builder b;
-    if (temple.presetId()==TemplePresetId::Belur42) return {};
+    if (temple.presetId()==TemplePresetId::Belur42) {
+        b.navaranga(temple);
+        return b;
+    }
     b.box({0,-25,0},{380,215,380},Sky);
     b.box({0,-1,0},{350,.97f,350},Grass);
     if (temple.presetId()!=TemplePresetId::Suleymaniye) {

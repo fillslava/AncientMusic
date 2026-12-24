@@ -35,6 +35,12 @@ private:
     nlohmann::json toolGetVerticalWaveSnapshot(const nlohmann::json& args);
     nlohmann::json toolRenderAcousticMapPng(const nlohmann::json& args);
 
+    nlohmann::json toolDescribeMusicLab();
+    nlohmann::json toolRenderPatch(const nlohmann::json& args);
+    nlohmann::json live(const nlohmann::json& request);
+    std::vector<std::filesystem::path> patchFiles() const;
+    nlohmann::json patchArgument(const nlohmann::json& args) const;
+
     static nlohmann::json metricsToJson(const AcousticMetrics& m);
 
     AudioEngine engine_;

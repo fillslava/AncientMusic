@@ -1,0 +1,16 @@
+{
+  "patch": 1,
+  "name": "Temple Clock",
+  "note": "Two clock hands turn through the 42 pillars of Belur. Whatever they touch rings.",
+  "temple": "belur",
+  "listener": [0, 0, 0],
+  "tuning": {"scale": "malkauns", "root": "A"},
+  "instruments": {"all": "modal_bell", "plucked_string": ["ring 2"], "bansuri_flute": [32], "glass_mallet": ["ring 4"]},
+  "voice": {"stone_morph": 0.35, "hardness": 0.45, "shimmer": 0.35, "decay_scale": 1.1, "flute_octave_shift": 1},
+  "tempo": {"bpm": 66, "swing": 0},
+  "play": true,
+  "seed": 7,
+  "reader": {"mode": "radar", "beats": 32, "arms": 2, "snap": 2, "density": 2, "level": 0.52},
+  "drone": {"on": true, "level": 0.38},
+  "room": {"sympathy": 0.35}
+}

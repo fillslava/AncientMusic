@@ -1,0 +1,16 @@
+{
+  "patch": 1,
+  "name": "Lotus Ripple",
+  "note": "A ring opens from the dome like a drop in water and closes again. Walk while it plays.",
+  "temple": "belur",
+  "listener": [0, 0, 0],
+  "tuning": {"scale": "bhupali", "root": "D"},
+  "instruments": {"all": "glass_mallet", "bansuri_flute": ["ring 4"], "modal_bell": ["ring 1"]},
+  "voice": {"hardness": 0.3, "shimmer": 0.4, "decay_scale": 1.4, "flute_octave_shift": 1},
+  "tempo": {"bpm": 58},
+  "play": true,
+  "seed": 21,
+  "reader": {"mode": "ripple", "beats": 12, "snap": 0, "chance": 0.7, "level": 0.42},
+  "drone": {"on": true, "level": 0.32},
+  "room": {"reverb_wet": 0.62}
+}

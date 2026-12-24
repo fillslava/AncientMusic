@@ -5,19 +5,25 @@
 
 namespace temple {
 
-void Sequencer::setMode(SequenceMode mode, const TempleModel& model, float staggerSec) {
+void Sequencer::setMode(SequenceMode mode, const TempleModel&, float staggerSec) {
+    const bool changed = mode != mode_;
     mode_ = mode;
     staggerSec_ = std::clamp(staggerSec, 0.0f, 2.0f);
     if (mode_ == SequenceMode::Manual) {
         running_ = false;
         schedule_.clear();
     } else if (running_) {
-        rebuildSchedule(cycleStartSec_, model);
+        // update() knows the time. A new pattern starts there. A new spacing keeps
+        // its place, without replaying everything that has already sounded.
+        schedule_.clear();
+        nextEventIdx_ = 0;
+        resume_ = !changed;
     }
 }
 
 void Sequencer::start(double currentTimeSec) {
     running_ = (mode_ != SequenceMode::Manual);
+    resume_ = false;
     cycleStartSec_ = currentTimeSec;
     nextEventIdx_ = 0;
     schedule_.clear();
@@ -116,7 +122,11 @@ void Sequencer::update(double currentTimeSec,
     if (!running_ || mode_ == SequenceMode::Manual) return;
 
     if (schedule_.empty()) {
-        rebuildSchedule(currentTimeSec, model);
+        if (!resume_) cycleStartSec_ = currentTimeSec;
+        rebuildSchedule(cycleStartSec_, model);
+        while (resume_ && nextEventIdx_ < schedule_.size() &&
+               schedule_[nextEventIdx_].triggerTimeSec < currentTimeSec) ++nextEventIdx_;
+        resume_ = false;
     }
 
     while (nextEventIdx_ < schedule_.size() &&

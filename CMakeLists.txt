@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(AncientTempleSynth VERSION 0.4.0 LANGUAGES C CXX)
+project(AncientTempleSynth VERSION 0.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -86,6 +86,7 @@ target_link_libraries(imgui_lib PUBLIC glfw)
 # ==============================================================================
 add_library(temple_core STATIC
     src/core/TempleModel.cpp
+    src/core/PillarShape.cpp
     src/core/MusicLab.cpp
     src/core/Sequencer.cpp
     src/core/Score.cpp
@@ -160,6 +161,7 @@ endforeach()
 enable_testing()
 add_test(NAME temple_hall_checks COMMAND temple_tests hall)
 add_test(NAME temple_lab_checks COMMAND temple_tests lab)
+add_test(NAME temple_block_checks COMMAND temple_tests blocks)
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME temple_mcp_checks COMMAND ${Python3_EXECUTABLE}

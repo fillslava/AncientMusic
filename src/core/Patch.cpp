@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 
@@ -104,7 +105,7 @@ void readReader(const json& j, LabSettings& lab, const TempleModel& hall) {
     Section s(j, "reader");
     if (const json* v = s.find("mode"))
         if (!parseReader(choice(*v, "reader.mode"), lab.reader))
-            fail("reader.mode must be off, radar, ripple, sweep or carving");
+            fail("reader.mode must be off, radar, ripple, sweep, carving or rise");
     s.number("beats", lab.turnBeats, 0.5f, 256.0f);
     s.integer("arms", lab.arms, 1, 8);
     s.flag("reverse", lab.reverse);
@@ -123,6 +124,15 @@ void readReader(const json& j, LabSettings& lab, const TempleModel& hall) {
         }
     }
     if (const json* v = s.find("pillar")) lab.carvedPillar = pillarIndex(*v, hall, "reader.pillar");
+    s.flag("own_stone", lab.ownStone);
+    s.flag("there_and_back", lab.thereAndBack);
+    if (const json* v = s.find("touch")) lab.touch = touchFromJson(*v, nullptr, "reader.touch");
+    if (const json* v = s.find("shape")) {
+        const auto shape = choice(*v, "reader.shape");
+        const auto at = std::find(kRippleKeys.begin(), kRippleKeys.end(), shape);
+        if (at == kRippleKeys.end()) fail("reader.shape must be circle, square, triangle or star");
+        lab.rippleShape = static_cast<RippleShape>(at - kRippleKeys.begin());
+    }
     s.done();
 }
 
@@ -142,6 +152,7 @@ void readGrid(const json& j, LabSettings& lab, const TempleModel& hall) {
             fail(name + ".steps must be 1 to 32 characters of X, x, o and .");
         s.flag("mute", row.mute);
         s.number("chance", row.chance, 0.0f, 1.0f);
+        if (const json* v = s.find("touch")) row.touch = touchFromJson(*v, &hall.pillars()[row.pillar], name + ".touch");
         s.done();
     }
     lab.grid = !j.empty();
@@ -156,12 +167,14 @@ void readLoop(const json& j, Setup& setup, const TempleModel& hall) {
         if (!v->is_array() || v->size() > MusicLab::kMaxLoopNotes) fail("loop.notes must be a list of up to 1024 notes");
         std::vector<LoopNote> notes;
         for (const auto& n : *v) {
-            if (!n.is_array() || n.size() < 3 || n.size() > 4) fail("Each loop note must be [beat, pillar_id, velocity]");
+            if (!n.is_array() || n.size() < 3 || n.size() > 5)
+                fail("Each loop note must be [beat, pillar_id, velocity], optionally followed by layer and touch");
             LoopNote note{};
             note.beat = Section::read(n[0], "loop note beat", 0.0f, 63.999f);
             note.pillar = pillarIndex(n[1], hall, "loop note pillar");
             note.velocity = Section::read(n[2], "loop note velocity", 0.01f, 1.0f);
-            note.layer = n.size() == 4 ? static_cast<int>(Section::read(n[3], "loop note layer", 1, 999)) : 1;
+            note.layer = n.size() >= 4 ? static_cast<int>(Section::read(n[3], "loop note layer", 1, 999)) : 1;
+            if (n.size() == 5) note.touch = touchFromJson(n[4], &hall.pillars()[note.pillar], "loop note touch");
             notes.push_back(note);
         }
         setup.loop = std::move(notes);
@@ -218,7 +231,7 @@ Setup readSetup(const AudioEngine& engine, const json& patch) {
     if (const json* v = s.find("temple")) {
         TemplePresetId id;
         if (!parseTemplePreset(choice(*v, "temple"), id))
-            fail("temple must be belur, halebidu, el_castillo, stonehenge or suleymaniye");
+            fail("temple must be belur, halebidu, el_castillo, stonehenge, suleymaniye or lepakshi");
         if (id != engine.temple().presetId()) {
             setup.newHall.emplace();
             if (!setup.newHall->loadPreset(id, engine.dataDir())) fail("Cannot load temple data");
@@ -286,6 +299,11 @@ Setup readSetup(const AudioEngine& engine, const json& patch) {
         r.integer("flute_octave_shift", setup.voice.fluteOctaveShift, 0, 3);
         r.number("hardness", setup.voice.hardness, 0, 1);
         r.number("shimmer", setup.voice.shimmer, 0, 1);
+        if (const json* f = r.find("feet")) {
+            const auto at = std::find(kFeetKeys.begin(), kFeetKeys.end(), choice(*f, "voice.feet"));
+            if (at == kFeetKeys.end()) fail("voice.feet must be as_built, stand or hang");
+            setup.voice.feet = static_cast<Feet>(at - kFeetKeys.begin());
+        }
         r.done();
     }
     if (const json* v = s.find("instruments")) readInstruments(*v, setup, hall);
@@ -295,6 +313,7 @@ Setup readSetup(const AudioEngine& engine, const json& patch) {
         Section t(*v, "tempo");
         t.number("bpm", lab.bpm, 20, 300);
         t.number("swing", lab.swing, 0, 1);
+        t.number("climb_beats", lab.climbBeats, 0.05f, 16);
         t.done();
     }
     s.flag("play", lab.playing);
@@ -412,6 +431,23 @@ json readerIdea(Dice& dice, const TempleModel& hall) {
 }
 } // namespace
 
+int touchFromJson(const json& v, const PillarSpec* pillar, const std::string& where) {
+    const int most = pillar ? pillar->tierCount : kMaxTiers;
+    if (v.is_number_integer()) {
+        const auto n = v.get<int64_t>();
+        if (n >= 1 && n <= most) return static_cast<int>(n);
+    } else if (v.is_string()) {
+        const auto at = std::find(kTouchKeys.begin(), kTouchKeys.end(), v.get<std::string>());
+        if (at != kTouchKeys.end()) return -static_cast<int>(at - kTouchKeys.begin());
+    }
+    fail(where + " must be whole, up, down, up_down, chord or a tier from 1 to " + std::to_string(most) +
+         (pillar ? " on pillar " + std::to_string(pillar->id) : ""));
+}
+
+json touchToJson(int touch) {
+    return touch > 0 ? json(touch) : json(kTouchKeys[std::clamp(-touch, 0, static_cast<int>(kTouchKeys.size()) - 1)]);
+}
+
 std::string stepsToText(const GridRow& row) {
     std::string s;
     for (int i = 0; i < std::clamp(row.length, 1, kMaxGridSteps); ++i) {
@@ -461,12 +497,16 @@ json patchToJson(const AudioEngine& engine) {
     for (int r = 0; r < 4; ++r) if (lab.rings >> r & 1) rings.push_back(r + 1);
     json grid = json::array();
     for (const auto& row : lab.rows)
-        if (row.pillar >= 0)
+        if (row.pillar >= 0) {
             grid.push_back({{"pillar", id(row.pillar)}, {"steps", stepsToText(row)},
                             {"mute", row.mute}, {"chance", tidy(row.chance)}});
+            if (row.touch) grid.back()["touch"] = touchToJson(row.touch);
+        }
     json notes = json::array();
-    for (const auto& n : engine.loop())
+    for (const auto& n : engine.loop()) {
         notes.push_back({tidy(n.beat), id(n.pillar), tidy(n.velocity), std::max(1, n.layer)});
+        if (n.touch) notes.back().push_back(touchToJson(n.touch));
+    }
 
     return {
         {"patch", 1},
@@ -481,9 +521,9 @@ json patchToJson(const AudioEngine& engine) {
                   {"clay_jars", room.enableHelmholtz}}},
         {"voice", {{"stone_morph", tidy(voice.stoneMorph)}, {"decay_scale", tidy(voice.decayScale)},
                    {"flute_octave_shift", voice.fluteOctaveShift}, {"hardness", tidy(voice.hardness)},
-                   {"shimmer", tidy(voice.shimmer)}}},
+                   {"shimmer", tidy(voice.shimmer)}, {"feet", kFeetKeys[static_cast<int>(voice.feet)]}}},
         {"instruments", instruments},
-        {"tempo", {{"bpm", tidy(lab.bpm)}, {"swing", tidy(lab.swing)}}},
+        {"tempo", {{"bpm", tidy(lab.bpm)}, {"swing", tidy(lab.swing)}, {"climb_beats", tidy(lab.climbBeats)}}},
         {"play", lab.playing},
         {"seed", lab.seed},
         {"click", lab.click},
@@ -491,7 +531,9 @@ json patchToJson(const AudioEngine& engine) {
                     {"arms", lab.arms}, {"reverse", lab.reverse}, {"around_listener", lab.aroundListener},
                     {"angle_deg", tidy(lab.sweepAngle)}, {"snap", lab.snap}, {"density", lab.density},
                     {"chance", tidy(lab.chance)}, {"level", tidy(lab.level)}, {"rings", rings},
-                    {"pillar", id(lab.carvedPillar)}}},
+                    {"pillar", id(lab.carvedPillar)}, {"own_stone", lab.ownStone},
+                    {"touch", touchToJson(lab.touch)}, {"there_and_back", lab.thereAndBack},
+                    {"shape", kRippleKeys[static_cast<int>(lab.rippleShape)]}}},
         {"grid", grid},
         {"grid_on", lab.grid},
         {"loop", {{"bars", lab.loopBars}, {"snap", lab.loopSnap}, {"mute", lab.loopMute}, {"notes", notes}}},
@@ -506,7 +548,8 @@ void applyPatch(AudioEngine& engine, const json& patch) {
 void loadPatch(AudioEngine& engine, const json& patch) {
     auto first = readSetup(engine, patch);
     // Read it again on top of a hall nobody has touched.
-    AudioEngine fresh;
+    const auto onHeap = std::make_unique<AudioEngine>(); // Too large for a small stack
+    AudioEngine& fresh = *onHeap;
     if (!fresh.initialize(first.newHall ? first.newHall->presetId() : engine.temple().presetId(), engine.dataDir()))
         fail("Cannot load temple data");
     auto setup = readSetup(fresh, patch);
@@ -560,7 +603,32 @@ json surprisePatch(const TempleModel& hall, uint32_t seed) {
     for (int ring = 2; ring <= 4; ++ring) instruments[palette[ring - 1]].push_back("ring " + std::to_string(ring));
 
     const bool useReader = dice.chance(.85f);
-    if (useReader) patch["reader"] = readerIdea(dice, hall);
+    if (useReader) {
+        json& r = patch["reader"] = readerIdea(dice, hall);
+        // Many pillars are stacks of blocks. Let some ideas run through them.
+        const bool large = hall.pillars().size() > 200;
+        if (dice.chance(large ? .30f : .12f)) {
+            r["mode"] = "rise";
+            for (const char* key : {"arms", "angle_deg", "pillar"}) r.erase(key);
+            r["density"] = dice.range(2, 4);
+        }
+        const std::string mode = r["mode"];
+        if (mode == "carving") r["own_stone"] = dice.chance(.4f);
+        else if (mode != "rise" && dice.chance(.4f)) {
+            const char* touches[] = {"up", "down", "up", "up_down", "chord"};
+            const float climbs[] = {.5f, .5f, 1, 2};
+            r["touch"] = dice.pick(touches);
+            r["density"] = 1;
+            patch["tempo"]["climb_beats"] = dice.pick(climbs);
+        }
+        if (mode == "ripple") r["shape"] = kRippleKeys[dice.next() % kRippleShapeCount];
+        r["there_and_back"] = dice.chance(mode == "rise" ? .6f : .2f);
+        if (large && mode != "carving") {
+            const json zones[] = {{4}, {3, 4}, {4}, {2, 4}, {1, 2, 3, 4}, {2}};
+            r["rings"] = zones[dice.next() % std::size(zones)];
+            r["snap"] = std::max(1, r["snap"].get<int>());
+        }
+    }
     if (!useReader || dice.chance(.6f)) {
         const auto ladder = pitchLadder(hall);
         const int voices = std::min<int>(dice.range(3, 5), static_cast<int>(ladder.size()));
@@ -573,12 +641,14 @@ json surprisePatch(const TempleModel& hall, uint32_t seed) {
             grid.push_back({{"pillar", pillar.id},
                             {"steps", evenSteps(hits, length, v == 0 ? 0 : dice.range(0, length - 1), true)},
                             {"chance", v == 0 ? 1.0 : tidy(.7 + .3 * dice.unit())}});
+            if (v && dice.chance(.35f)) grid.back()["touch"] = dice.range(1, pillar.tierCount);
             if (v == 0) instruments["temple_drum"].push_back(pillar.id);
         }
         patch["grid"] = grid;
     }
     patch["instruments"] = instruments;
-    patch["drone"] = {{"on", dice.chance(.6f)}, {"level", tidy(.25 + .2 * dice.unit())}};
+    // A lone reader may take a while to reach its first pillar.
+    patch["drone"] = {{"on", !patch.contains("grid") || dice.chance(.6f)}, {"level", tidy(.25 + .2 * dice.unit())}};
     patch["voice"] = {{"hardness", tidy(.25 + .55 * dice.unit())}, {"shimmer", tidy(.1 + .5 * dice.unit())},
                       {"stone_morph", tidy(dice.unit())}, {"decay_scale", tidy(brisk ? .5 + .5 * dice.unit() : .9 + .7 * dice.unit())},
                       {"flute_octave_shift", dice.range(1, 2)}};
@@ -599,9 +669,10 @@ json variationPatch(const AudioEngine& engine, uint32_t seed) {
     int changes = dice.range(2, 3);
     if (now["reader"]["mode"] != "off" && dice.chance(.8f)) {
         json& r = patch["reader"];
-        switch (dice.range(0, 3)) {
+        switch (dice.range(0, 4)) {
             case 0: r["reverse"] = !now["reader"]["reverse"].get<bool>(); break;
             case 1: r["arms"] = 1 + now["reader"]["arms"].get<int>() % 3; break;
+            case 3: r["touch"] = now["reader"]["touch"] == "whole" ? dice.chance(.5f) ? "up" : "chord" : "whole"; break;
             case 2: r["beats"] = std::clamp(now["reader"]["beats"].get<float>() * (dice.chance(.5f) ? .5f : 2.f), 4.f, 64.f); break;
             default: r["snap"] = now["reader"]["snap"].get<int>() == 3 ? 4 : 3; break;
         }

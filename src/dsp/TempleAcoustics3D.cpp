@@ -50,7 +50,7 @@ void TempleAcoustics3D::configure(const RoomGeometry& room, size_t maxSources, f
     for (auto& s : sources_) s.buf.assign(size, 0.0f);
 
     // 16 delay lengths without common factors, scaled by the room's mean free path
-    const float volume = room_.lengthM * room_.widthM * room_.heightM;
+    const float volume = room_.liveVolumeM3 > 0 ? room_.liveVolumeM3 : room_.lengthM * room_.widthM * room_.heightM;
     const float scale = std::clamp(std::cbrt(volume) / 14.0f, 0.55f, 1.9f);
     static const float kLineMs[kFdnChannels] = {
         23.1f, 27.7f, 31.3f, 35.9f, 41.1f, 44.9f, 49.7f, 53.9f,
@@ -122,7 +122,8 @@ void TempleAcoustics3D::updateFdnCoefficients() {
     }
     // The steady level of a diffuse field grows with decay time and falls with volume.
     // Compress that range a little so the mosque still answers a single bell.
-    const float volume = std::max(100.0f, room_.lengthM * room_.widthM * room_.heightM);
+    const float volume = std::max(100.0f, room_.liveVolumeM3 > 0 ? room_.liveVolumeM3
+                                                                 : room_.lengthM * room_.widthM * room_.heightM);
     float level = 0.95f * std::pow(312.0f * mid / volume, 0.42f);
     if (room_.openAir) level *= 0.10f;
     // Remove the network's own gain, which depends on its total length and decay.

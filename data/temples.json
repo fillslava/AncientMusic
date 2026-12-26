@@ -366,6 +366,65 @@
       "public_data_sources": [
         { "name": "Andrew Kerr (1877) Architectural Section Drawing & Cornell University Library ~1865 Archive Photo", "type": "public_domain_drawings" }
       ]
+    },
+    {
+      "id": "lepakshi-veerabhadra",
+      "name": "Veerabhadra Temple (Temple of the Hanging Pillar)",
+      "location": "Lepakshi, Andhra Pradesh, India",
+      "era": "c. 1530–1540 CE, Vijayanagara",
+      "coordinates": {
+        "lat": 13.8019,
+        "lon": 77.6095
+      },
+      "material": "granite",
+      "channel_videos": [
+        {
+          "title": "What Does the Temple of the Hanging Pillar Sound Like? 781 Pillars, Played"
+        }
+      ],
+      "architecture": {
+        "pillar_count": 781,
+        "zones": {
+          "dance hall": 70,
+          "inner halls": 97,
+          "gates": 37,
+          "hall of creepers": 42,
+          "marriage hall": 38,
+          "swing pavilion": 4,
+          "small halls": 130,
+          "cloister": 363
+        },
+        "hanging_pillar_id": 34,
+        "carved_musician_piers": 12,
+        "features": "Main shrine faces north, enclosure gates north and south, outer gates east, west and north, seven-hooded Nagalinga west of the shrine, unroofed marriage hall, monolithic Nandi outside",
+        "layout_note": "Counts follow a transcript of the film. Distances between the halls are estimates, because no dimensioned plan was found."
+      },
+      "acoustics_and_sonification": {
+        "sonification_method": "Height is time from floor to ceiling. Each block of a pillar is one strike. Wide blocks ring lower and louder than narrow ones.",
+        "hanging_pillar_model": "Free foot: extra tone at 0.157 of the whole tone (clamped-free against clamped-clamped bar), other tones at 0.985",
+        "model_rt60_s": 1.9
+      },
+      "public_data_sources": [
+        {
+          "name": "Temple layout with plan description",
+          "url": "https://www.indiancolumbusheritage.com/2025/10/lepakshi-temple-layout-veerabhadra.html",
+          "type": "web_article"
+        },
+        {
+          "name": "Architecture guide",
+          "url": "https://www.studiomatrx.org/guides/lepakshi-veerabhadra-temple-architecture",
+          "type": "web_article"
+        },
+        {
+          "name": "Veerabhadra Temple, Lepakshi",
+          "url": "https://en.wikipedia.org/wiki/Veerabhadra_Temple,_Lepakshi",
+          "type": "encyclopedia"
+        },
+        {
+          "name": "D. Hanumantha Rao, Lepakshi Temple, Deccan College, Pune, 1985 (cited in the film, not consulted)",
+          "type": "book"
+        }
+      ]
     }
   ],
   "cathedral_rose_windows_and_open_irs": {

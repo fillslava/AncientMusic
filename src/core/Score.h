@@ -13,8 +13,10 @@ struct Score {
         uint32_t frame;
         int index;
         float velocity;
+        int tier; // -1 = the whole pillar
     };
     float bpm = 72;
+    float climbBeats = 1;
     float durationSec = 0;
     float referenceA4Hz = 440;
     float decayScale = 1;

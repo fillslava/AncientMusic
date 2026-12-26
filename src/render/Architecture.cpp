@@ -9,7 +9,7 @@ using V = glm::vec3;
 constexpr float pi = 3.14159265f;
 enum Material {
     Sky, Grass, Pavement, Soapstone, Frieze, Bronze, Lotus, Lattice,
-    Limestone, Step, Dark, Sarsen, Bluestone, Rug, Plaster, Red, Glass, Dome, Lamp, Foliage, Roof, Schist, Daylight
+    Limestone, Step, Dark, Sarsen, Bluestone, Rug, Plaster, Red, Glass, Dome, Lamp, Foliage, Roof, Schist, Daylight, Mural
 };
 
 V radial(float a) { return {std::cos(a),0,std::sin(a)}; }
@@ -383,6 +383,184 @@ struct Builder : Architecture {
         }
     }
 
+    void tube(V p, float r, float thick, Material m) {
+        auto at=[&](int i, int j) {
+            const float b=2*pi*j/12;
+            return p+radial(2*pi*i/48)*(r+thick*std::cos(b))+up(thick*std::sin(b));
+        };
+        for (int i=0;i<48;++i)
+            for (int j=0;j<12;++j) quad(at(i,j),at(i+1,j),at(i+1,j+1),at(i,j+1),m);
+    }
+
+    // A flat stone roof with sloping eaves and a painted underside
+    void slab(float x0, float z0, float x1, float z1, float y) {
+        roofs.push_back({x0,z0,x1,z1,y});
+        const V mid{.5f*(x0+x1),y,.5f*(z0+z1)}, size{x1-x0,.34f,z1-z0};
+        box(mid+up(.02f),size,Step);
+        quad({x0,y,z0},{x1,y,z0},{x1,y,z1},{x0,y,z1},Mural);
+        const V in[]={{x0,y+.3f,z0},{x1,y+.3f,z0},{x1,y+.3f,z1},{x0,y+.3f,z1}};
+        for (int i=0;i<4;++i) {
+            auto out=[&](V v) { return v+V{v.x>mid.x ? .62f : -.62f,-.36f,v.z>mid.z ? .62f : -.62f}; };
+            const V a=in[i], b=in[(i+1)%4];
+            quad(a,b,out(b),out(a),Frieze);
+        }
+    }
+
+    // Veerabhadra's temple: outer cloister and gates, inner enclosure, halls and shrines
+    void lepakshi(const TempleModel& temple) {
+        const auto& room=temple.room();
+        const float hx=.5f*room.lengthM, hz=.5f*room.widthM;
+        box({0,-.3f,0},{2*hx+1.4f,.3f,2*hz+1.4f},Pavement);
+        for (int i=0;i<70;++i) {
+            // The temple stands on a low hump of bare granite.
+            const float a=i*2.399f, r=66+34*std::abs(std::sin(i*7.1f)), w=1.4f+2.6f*std::abs(std::sin(i*3.7f));
+            oval(radial(a)*r,{w*1.5f,w*.42f,w},Schist,.1f*std::sin(i*5.f));
+        }
+        auto wall=[&](float x0, float z0, float x1, float z1, float h) {
+            const V p{.5f*(x0+x1),0,.5f*(z0+z1)}, size{x1-x0,h,z1-z0};
+            box(p,size,Limestone);
+            box(p,size+V{.16f,.5f-h,.16f},Frieze);
+            box(p+up(h),size+V{.24f,.16f-h,.24f},Step);
+        };
+        const float north=6.4f, side=3.7f;
+        for (float s : {-1.f,1.f}) {
+            wall(s<0 ? -hx-.6f : north,-hz-.6f,s<0 ? -north : hx+.6f,-hz,4.3f);
+            for (float e : {-1.f,1.f}) {
+                const float x0=e<0 ? -hx-.6f : hx, z0=s<0 ? -hz : side, z1=s<0 ? -side : hz;
+                wall(x0,z0,x0+.6f,z1,4.3f);
+            }
+        }
+        wall(-hx-.6f,hz,hx+.6f,hz+.6f,4.3f);
+
+        for (const auto& s : temple.solids()) {
+            const V mid{.5f*(s.x0+s.x1),0,.5f*(s.z0+s.z1)}, size{s.x1-s.x0,s.height,s.z1-s.z0};
+            if (s.kind==Solid::Kind::Wall) wall(s.x0,s.z0,s.x1,s.z1,s.height);
+            if (s.kind!=Solid::Kind::Shrine) continue;
+            box(mid,size,Soapstone);
+            box(mid,{size.x+.24f,.42f,size.z+.24f},Frieze);
+            // The great shrine opens to the north, the others towards the middle.
+            const bool great=size.z>8;
+            const V dir=great ? V{0,0,-1} : V{mid.x>0 ? -1.f : 1.f,0,0}, across{-dir.z,0,dir.x};
+            const V door=mid+dir*(.5f*(great ? size.z : size.x));
+            const float angle=std::atan2(dir.z,dir.x), top=std::min(2.9f,s.height-.7f);
+            box(door+dir*.02f,{.1f,top,1.3f},Dark,angle);
+            for (int i=0;i<4;++i) {
+                const float half=.72f+.15f*i, out=.10f+.05f*(3-i);
+                for (float e : {-1.f,1.f}) box(door+dir*.06f+across*(e*half),{out*2,top+.13f*i,.14f},i%2 ? Frieze : Soapstone,angle);
+                box(door+dir*.06f+up(top+.13f*i),{out*2,.13f,2*half+.14f},i%2 ? Frieze : Soapstone,angle);
+            }
+            box(door+dir*.35f,{.6f,.14f,1.9f},Soapstone,angle);
+            for (float e : {-1.f,1.f}) {
+                const V lamp=door+dir*.55f+across*(1.25f*e);
+                box(lamp,{.05f,1.0f,.05f},Bronze);
+                ring(lamp+up(1.0f),.15f,.13f,.04f,Bronze,16);
+                oval(lamp+up(1.1f),{.03f,.07f,.03f},Lamp);
+            }
+        }
+
+        // The seven-headed serpent shelters a black linga in its coils.
+        for (const auto& s : temple.solids()) {
+            if (s.kind!=Solid::Kind::Sculpture) continue;
+            const V p{.5f*(s.x0+s.x1),0,.5f*(s.z0+s.z1)};
+            oval(p+up(.12f),{2.3f,.72f,2.2f},Schist);
+            for (int k=0;k<3;++k) tube(p+up(.72f+.40f*k),1.52f-.17f*k,.25f,Schist);
+            ring(p+up(1.55f),.62f,.6f,.22f,Dark,32);
+            box(p+up(1.2f),{.62f,.9f,.62f},Dark);
+            oval(p+up(2.1f),{.33f,.62f,.33f},Dark);
+            for (int i=0;i<12;++i) {
+                const float t=i/11.f; // The neck rises behind the linga.
+                oval(p+V{-1.05f+.28f*t*t,1.6f+1.35f*t,0},{.26f,.22f,.34f+.32f*t},Schist);
+            }
+            oval(p+V{-.82f,3.1f,0},{.15f,.80f,1.02f},Schist);
+            for (int i=-3;i<=3;++i) {
+                const float a=i*.36f;
+                const V head=p+V{-.62f,3.02f+.86f*std::cos(a),1.12f*std::sin(a)};
+                oval(head,{.24f,.21f,.155f},Schist,-.3f);
+                oval(head+V{-.08f,-.2f,0},{.13f,.30f,.18f},Schist);
+                for (float e : {-1.f,1.f}) oval(head+V{.15f,.06f,.085f*e},{.03f,.03f,.03f},Dark);
+            }
+        }
+        nandi({62,0,-38}); // In truth he rests some way down the road.
+        for (const auto& p : temple.pillars()) {
+            if (!p.hanging) continue;
+            // A cloth lies under the pillar that touches no floor.
+            box({p.position.x+.12f,0,p.position.z+.1f},{.86f,.014f,.52f},Red,.35f);
+        }
+        // Swing
+        {
+            const V p{-33,0,-9};
+            box(p+up(.62f),{1.9f,.09f,.8f},Bronze);
+            for (float x : {-1.f,1.f}) for (float z : {-1.f,1.f}) box(p+V{.88f*x,.66f,.34f*z},{.03f,3.7f,.03f},Bronze);
+        }
+        cutaway();
+
+        // Beams rest on neighbouring pillars. The marriage hall was never roofed.
+        const auto& posts=temple.pillars();
+        for (const auto& a : posts) {
+            if (a.shape=="Wedding Pillar") continue;
+            const PillarSpec *right=nullptr, *below=nullptr;
+            for (const auto& b : posts) {
+                if (b.heightM!=a.heightM || b.ringName!=a.ringName) continue;
+                const float dx=b.position.x-a.position.x, dz=b.position.z-a.position.z;
+                if (std::abs(dz)<.1f && dx>.1f && dx<6.1f && (!right || b.position.x<right->position.x)) right=&b;
+                if (std::abs(dx)<.1f && dz>.1f && dz<6.1f && (!below || b.position.z<below->position.z)) below=&b;
+            }
+            const V p{a.position.x,0,a.position.z};
+            const float w=std::min(.42f,1.5f*a.baseRadiusM);
+            for (const auto* b : {right,below})
+                if (b) beam(p,{b->position.x,0,b->position.z},a.heightM,.3f,w,Frieze);
+            // Brackets spread the load below every crossing.
+            for (float turn : {0.f,pi/2}) box(p+up(a.heightM-.16f),{3.3f*a.baseRadiusM,.17f,1.3f*a.baseRadiusM},Soapstone,turn);
+        }
+        const float low=2.8f, high=4.2f;
+        slab(-hx,-hz,-6.2f,-43.4f,low);
+        slab(6.2f,-hz,hx,-43.4f,low);
+        slab(-hx,43.4f,hx,hz,low);
+        for (float s : {-1.f,1.f}) {
+            const float x0=s<0 ? -hx : 37.4f, x1=s<0 ? -37.4f : hx;
+            slab(x0,-43.4f,x1,-3.5f,low);
+            slab(x0,3.5f,x1,43.4f,low);
+            slab(x0,-3.5f,x1,3.5f,4.4f);
+        }
+        slab(-11.8f,-22.7f,11.8f,6.5f,high);
+        slab(-14.6f,6.5f,14.6f,38.4f,high);
+        slab(-6.1f,-hz,6.1f,-40.0f,4.4f);
+        slab(-6.1f,-30.9f,6.1f,-25.1f,4.4f);
+        slab(-36.6f,-12.6f,-29.4f,-5.4f,4.7f);
+        for (V c : {V{28,0,-36},V{28,0,-24},V{28,0,-12},V{28,0,11.5f},V{28,0,22.5f},V{-28,0,-36},V{-28,0,-24}})
+            slab(c.x-4.9f,c.z-4.9f,c.x+4.9f,c.z+4.9f,high);
+        slab(24.4f,28.1f,31.6f,42.9f,high);
+        // A stone lotus over the dance floor
+        for (int i=0;i<5;++i) ring({0,high-.05f-.045f*i,-8},2.5f-.5f*i,.22f,.05f,i%2 ? Bronze : Lotus);
+        oval({0,high-.28f,-8},{.24f,.16f,.24f},Bronze);
+
+        // Gate and shrine towers in shrinking storeys
+        auto tower=[&](V p, float w, float d, int storeys, bool dome) {
+            for (int i=0;i<storeys;++i) {
+                const float k=1-.15f*i;
+                box(p,{w*k,1.0f,d*k},Limestone,0,.93f);
+                box(p+up(1.0f),{w*k+.3f,.2f,d*k+.3f},Frieze,0,.92f);
+                for (int j=-2;j<=2;++j)
+                    for (float s : {-1.f,1.f}) {
+                        box(p+V{.21f*w*k*j,1.2f,.46f*d*k*s},{.13f*w*k,.36f,.3f},Step,0,.7f);
+                        box(p+V{.46f*w*k*s,1.2f,.21f*d*k*j},{.3f,.36f,.13f*d*k},Step,0,.7f);
+                    }
+                p+=up(1.2f);
+            }
+            if (dome) {
+                const float r=.5f*std::min(w,d)*(1-.15f*storeys);
+                ring(p,r,.3f,.4f,Frieze,8);
+                canopy(p+up(.3f),r*1.06f,r*.95f,Step);
+                oval(p+up(.4f+r*1.02f),{.16f,.38f,.16f},Bronze);
+            }
+        };
+        tower({0,4.7f,-46.2f},11.6f,10.2f,3,false);
+        tower({0,4.7f,-28},11.4f,5.2f,2,false);
+        for (float s : {-1.f,1.f}) tower({s*41.7f,4.7f,0},7.6f,6.4f,2,false);
+        tower({0,4.55f,26.8f},5.6f,6.4f,3,true);
+        for (float s : {-1.f,1.f}) tower({s*10.1f,4.55f,15.2f},3.2f,4.2f,2,true);
+    }
+
     // An arch spans the local Z axis, with alternate voussoirs and an infill above.
     void arch(V p, float angle, float r, float height, float thickness, bool window=false) {
         V dir=radial(angle), side=radial(angle+pi/2);
@@ -508,6 +686,7 @@ Architecture buildArchitecture(const TempleModel& temple) {
         case TemplePresetId::ElCastillo: b.pyramid(); break;
         case TemplePresetId::Stonehenge: b.stoneCircle(temple); break;
         case TemplePresetId::Suleymaniye: b.mosque(temple.room()); break;
+        case TemplePresetId::Lepakshi: b.lepakshi(temple); break;
         default: break;
     }
     return b;

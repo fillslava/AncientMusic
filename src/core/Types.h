@@ -9,7 +9,9 @@ namespace temple {
 
 constexpr int kVerticalTiers = 64;
 constexpr int kWaveHistoryFrames = 128;
-constexpr int kMaxPillars = 128;
+constexpr int kMaxPillars = 800;
+constexpr int kMaxTiers = 12;       // Blocks of one pillar that can have a tone of their own
+constexpr int kMaxWavefronts = 128; // Rings of sound on display at once
 // Metres from the plaza origin, shared by the rendered stairs and chirp delays.
 constexpr int kStairCount = 91;
 constexpr float kStairFoot = 18.f, kStairRun = .262f*kStairCount, kStairRise = 24.f;
@@ -76,8 +78,10 @@ enum class TemplePresetId : int {
     Halebidu125 = 1,
     ElCastillo = 2,
     Stonehenge = 3,
-    Suleymaniye = 4
+    Suleymaniye = 4,
+    Lepakshi = 5
 };
+constexpr int kTemplePresetCount = 6;
 
 inline const char* templePresetName(TemplePresetId id) {
     switch (id) {
@@ -86,6 +90,7 @@ inline const char* templePresetName(TemplePresetId id) {
         case TemplePresetId::ElCastillo:  return "chichen-itza-el-castillo";
         case TemplePresetId::Stonehenge:  return "stonehenge";
         case TemplePresetId::Suleymaniye: return "istanbul-suleymaniye";
+        case TemplePresetId::Lepakshi:    return "lepakshi-veerabhadra";
     }
     return "belur-chennakeshava";
 }
@@ -97,6 +102,7 @@ inline const char* templeDisplayName(TemplePresetId id) {
         case TemplePresetId::ElCastillo:  return "El Castillo, Chichen Itza (Bragg Chirp)";
         case TemplePresetId::Stonehenge:  return "Stonehenge (30m Sarsen Ring)";
         case TemplePresetId::Suleymaniye: return "Suleymaniye Mosque (Helmholtz Dome)";
+        case TemplePresetId::Lepakshi:    return "Veerabhadra Temple, Lepakshi (781 Pillars)";
     }
     return "Chennakeshava Temple, Belur (42 Pillars)";
 }
@@ -107,6 +113,7 @@ inline bool parseTemplePreset(const std::string& s, TemplePresetId& out) {
     if (s == "el_castillo" || s == "chichen-itza-el-castillo" || s == "ElCastillo") { out = TemplePresetId::ElCastillo; return true; }
     if (s == "stonehenge" || s == "Stonehenge")                               { out = TemplePresetId::Stonehenge; return true; }
     if (s == "suleymaniye" || s == "istanbul-suleymaniye" || s == "Suleymaniye") { out = TemplePresetId::Suleymaniye; return true; }
+    if (s == "lepakshi" || s == "lepakshi-veerabhadra" || s == "Lepakshi")    { out = TemplePresetId::Lepakshi; return true; }
     return false;
 }
 
@@ -147,6 +154,15 @@ struct Vec3 {
     float z = 0.0f;
 };
 
+// A block of a pillar between two heights, with a tone of its own
+struct PillarTier {
+    float low = 0.0f, high = 1.0f; // Shares of the pillar's height
+    float width = 0.0f;            // Mean half width in metres
+    float ratio = 1.0f;            // Tone relative to the whole pillar. Narrow stone rings higher.
+    float level = 1.0f;            // The widest block is the loudest
+    float middle() const { return 0.5f * (low + high); }
+};
+
 struct PillarSpec {
     int id = 1;
     int ring = 1;
@@ -160,6 +176,9 @@ struct PillarSpec {
     float baseRadiusM = 0.34f;
     std::array<float, kVerticalTiers> profileRadius{};
     InstrumentType instrument = InstrumentType::ModalBell;
+    std::array<PillarTier, kMaxTiers> tiers{};
+    int tierCount = 0;
+    bool hanging = false; // Held by the ceiling, with a gap above the floor
 };
 
 struct RoomGeometry {
@@ -173,6 +192,7 @@ struct RoomGeometry {
     Vec3 domeCenter{0.0f, 4.8f, 0.0f};
     std::array<float, 6> octaveAbsorption{0.01f, 0.01f, 0.02f, 0.02f, 0.03f, 0.03f};
     float targetRT60 = 2.6f;
+    float liveVolumeM3 = 0.0f; // Air that answers the listener, 0 = the whole box
     bool enableBraggChirp = false;
     bool enableHelmholtzJars = false;
     bool openAir = false;

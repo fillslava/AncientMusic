@@ -1,4 +1,5 @@
 #include "core/Patch.h"
+#include "core/PillarShape.h"
 #include "dsp/AudioEngine.h"
 #include "dsp/WavWriter.h"
 #include "live/LiveLink.h"
@@ -10,6 +11,9 @@
 #include <thread>
 #include <nlohmann/json.hpp>
 #include <iostream>
+#include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -65,6 +69,186 @@ bool refuses(temple::AudioEngine& engine, const char* patch, const char* word) {
         return std::string(e.what()).find(word) != std::string::npos && temple::patchToJson(engine) == before;
     }
     return false;
+}
+
+// Strength of one frequency in the left ear
+float toneIn(const std::vector<float>& stereo, float hz) {
+    double re = 0, im = 0;
+    const size_t frames = stereo.size() / 2;
+    for (size_t i = 0; i < frames; ++i) {
+        const double hann = .5 - .5 * std::cos(6.283185307 * i / frames);
+        re += hann * stereo[2 * i] * std::cos(6.283185307 * hz * i / 48000);
+        im += hann * stereo[2 * i] * std::sin(6.283185307 * hz * i / 48000);
+    }
+    return static_cast<float>(std::hypot(re, im) / frames);
+}
+
+// Pillars as stacks of blocks, and the temple of 781 of them
+void checkBlocks() {
+    using namespace temple;
+    using nlohmann::json;
+    AudioEngine engine;
+    engine.initialize(TemplePresetId::Belur42, "data");
+    std::vector<float> audio;
+
+    // Shape: every hall, every pillar
+    bool stacked = true, wideIsLow = true, found = true;
+    for (int h = 0; h < kTemplePresetCount; ++h) {
+        TempleModel hall;
+        hall.loadPreset(static_cast<TemplePresetId>(h), engine.dataDir());
+        for (const auto& p : hall.pillars()) {
+            stacked &= p.tierCount >= 1 && p.tierCount <= kMaxTiers && p.tiers[0].low == 0 &&
+                       std::abs(p.tiers[p.tierCount - 1].high - 1) < 1e-5f;
+            for (int i = 0; i < p.tierCount; ++i) {
+                const auto& t = p.tiers[i];
+                stacked &= t.high > t.low && t.width > 0 && (!i || t.low == p.tiers[i - 1].high);
+                found &= tierAt(p, t.middle()) == i;
+                for (int k = 0; k < i; ++k)
+                    wideIsLow &= (t.width >= p.tiers[k].width) == (t.ratio <= p.tiers[k].ratio) || std::abs(t.ratio - p.tiers[k].ratio) < 1e-4f;
+            }
+        }
+    }
+    check(stacked && found, "Blocks fill every pillar from floor to top without a gap");
+    check(wideIsLow, "Wider blocks have lower notes");
+
+    // Touches
+    const auto& pillar = engine.temple().pillars()[40];
+    auto runs = [&](int touch) {
+        std::vector<int> order;
+        float last = -1;
+        bool rising = true;
+        spreadTouch(pillar, touch, [&](int tier, float wait, float) { order.push_back(tier); rising &= wait >= last; last = wait; });
+        if (!rising) order.clear();
+        return order;
+    };
+    const auto up = runs(Touch::Up);
+    auto down = runs(Touch::Down);
+    std::reverse(down.begin(), down.end());
+    check(up.size() == static_cast<size_t>(pillar.tierCount) && up.front() == 0 && up == down &&
+          runs(Touch::Whole) == std::vector<int>{-1} && runs(2) == std::vector<int>{1} &&
+          runs(Touch::Chord).size() == up.size() && runs(Touch::UpDown).size() == 2 * up.size() - 1,
+          "A touch plays one block, runs through them both ways or strikes all");
+
+    // Sound of single blocks, without hall or neighbours
+    auto dry = engine.acousticsParams();
+    dry.roomEnabled = false;
+    dry.sympathy = 0;
+    engine.setAcousticsParams(dry);
+    int low = 0, high = 0;
+    for (int i = 0; i < pillar.tierCount; ++i) {
+        if (pillar.tiers[i].ratio < pillar.tiers[low].ratio) low = i;
+        if (pillar.tiers[i].ratio > pillar.tiers[high].ratio) high = i;
+    }
+    auto block = [&](int tier) {
+        engine.silenceAll();
+        engine.strikePillarByIndex(40, .8f, 0, tier + 1);
+        engine.renderOffline(1.0f, audio, false);
+        return toneIn(audio, engine.tierHz(pillar, tier)) / (1e-9f + toneIn(audio, engine.tierHz(pillar, tier == low ? high : low)));
+    };
+    check(engine.tierHz(pillar, high) > 1.1f * engine.tierHz(pillar, low) && block(low) > 3 && block(high) > 3,
+          "Each block rings at its own frequency");
+    engine.silenceAll();
+    engine.strikePillarByIndex(40, .8f, 0, Touch::Chord);
+    engine.renderOffline(.2f, audio, false);
+    std::set<int> ringing;
+    for (const auto& t : engine.snapshotTelemetry().ringingTiers) if (t.pillar == 40) ringing.insert(t.tier);
+    check(ringing.size() == static_cast<size_t>(pillar.tierCount), "All blocks of a pillar can ring together");
+
+    // The temple of the hanging pillar
+    check(engine.loadTemplePreset(TemplePresetId::Lepakshi), "Loaded Lepakshi");
+    const auto& hall = engine.temple();
+    std::map<std::string, int> zones;
+    std::set<int> ids;
+    int hanging = 0;
+    bool apart = true;
+    for (size_t i = 0; i < hall.pillars().size(); ++i) {
+        const auto& p = hall.pillars()[i];
+        ++zones[p.ringName];
+        ids.insert(p.id);
+        hanging += p.hanging;
+        for (size_t k = 0; k < i; ++k)
+            apart &= std::hypot(p.position.x - hall.pillars()[k].position.x, p.position.z - hall.pillars()[k].position.z) > 1.6f;
+    }
+    check(ids.size() == 781 && zones.size() == 8 && zones["dance hall"] == 70 && zones["cloister"] == 363 &&
+          zones["marriage hall"] == 38 && zones["hall of creepers"] == 42 && zones["swing pavilion"] == 4,
+          "781 pillars in eight parts of the temple");
+    check(apart && hanging == 1 && hall.findPillarById(34)->hanging, "One pillar hangs, and none stand in each other");
+
+    engine.setAcousticsParams(dry);
+    const int sky = hall.findPillarIndexById(34);
+    const float whole = engine.pillarHz(hall.pillars()[sky]), hum = whole * PillarVoice::kHangingHum;
+    auto humOf = [&](Feet feet) {
+        engine.silenceAll();
+        auto voice = engine.voiceParams();
+        voice.feet = feet;
+        engine.setVoiceParams(voice);
+        engine.setListenerPose({{hall.pillars()[sky].position.x + 1.5f, 1.6f, hall.pillars()[sky].position.z}, 0});
+        engine.strikePillarByIndex(sky, .9f);
+        engine.renderOffline(1.5f, audio, false);
+        return toneIn(audio, hum);
+    };
+    const float hangs = humOf(Feet::AsBuilt), stands = humOf(Feet::AllStand);
+    check(hangs > 20 * stands && hangs > 1e-4f, "The hanging pillar hums, and stops when it stands on the floor");
+
+    engine.setVoiceParams({});
+    engine.silenceAll();
+    engine.strikeAllPillars(.5f);
+    engine.renderOffline(.5f, audio, false);
+    float rms = 0, peak = 0;
+    const bool alive = isBufferFiniteAndNonZero(audio, rms, peak);
+    check(alive && peak <= 1 && engine.voicesInUse() <= AudioEngine::kVoices, "Striking all 781 at once stays within the voices there are");
+    engine.renderOffline(1.0f, audio, false);
+    engine.silenceAll();
+    engine.renderOffline(.2f, audio, false);
+    check(rmsOf(audio) == 0 && engine.voicesInUse() == 0, "Silence frees every voice");
+
+    // Each reader meets each pillar once per pass, whatever parts of the temple take part
+    const std::vector<float> pitches(hall.pillars().size(), 440.0f);
+    auto strikes = std::make_unique<std::array<MusicLab::Strike, MusicLab::kMaxStrikes>>();
+    bool fair = true;
+    for (int mode : {1, 2, 3, 5})
+        for (int rings = 1; rings < 16; ++rings)
+            for (bool back : {false, true}) {
+                MusicLab lab;
+                lab.reset(hall);
+                LabSettings s;
+                s.playing = true;
+                s.bpm = 60;
+                s.turnBeats = 8;
+                s.snap = 0;
+                s.reader = static_cast<ReaderMode>(mode);
+                s.rippleShape = static_cast<RippleShape>(rings % kRippleShapeCount);
+                s.rings = rings;
+                s.thereAndBack = back;
+                lab.configure(s);
+                size_t hits = 0, expected = 0;
+                for (int i = 0; i < 400; ++i) hits += lab.advance(.02, hall, pitches, {}, *strikes);
+                for (const auto& p : hall.pillars())
+                    if (rings >> (p.ring - 1) & 1) expected += mode != 5 ? 1 + back : back ? 2 * p.tierCount - 1 : p.tierCount;
+                // On the way there and back, a stone on the starting line of the arm counts once.
+                fair &= hits + (back ? 8 : 2) >= expected && hits <= expected + 2;
+            }
+    check(fair, "Every reader meets each stone once per pass in every part of the temple");
+    engine.setListenerPose({{0, 1.6f, -8}, 0});
+
+    // Patches carry all of it
+    const auto wish = json::parse(R"({"temple":"lepakshi","voice":{"feet":"hang"},"tempo":{"climb_beats":2.5},
+        "reader":{"mode":"ripple","shape":"star","touch":"up_down","there_and_back":true,"own_stone":true},
+        "grid":[{"pillar":34,"steps":"X...","touch":3},{"pillar":1,"steps":"x...","touch":"down"}],
+        "loop":{"bars":2,"notes":[[0,34,0.8,1,"chord"],[1,34,0.8,1,2],[2,34,0.8]]}})");
+    loadPatch(engine, wish);
+    engine.renderOffline(.01f, audio, false);
+    const auto kept = patchToJson(engine);
+    bool same = kept["voice"]["feet"] == "hang" && kept["tempo"]["climb_beats"] == 2.5;
+    for (const auto& [key, value] : wish["reader"].items()) same &= kept["reader"][key] == value;
+    same &= kept["grid"][0]["touch"] == 3 && kept["grid"][1]["touch"] == "down" &&
+            kept["loop"]["notes"][0][4] == "chord" && kept["loop"]["notes"][1][4] == 2 && kept["loop"]["notes"][2].size() == 4;
+    loadPatch(engine, kept);
+    engine.renderOffline(.01f, audio, false);
+    check(same && patchToJson(engine) == kept, "Touches, climbs and feet survive saving and loading");
+    check(refuses(engine, R"({"grid":[{"pillar":34,"steps":"x","touch":99}]})", "touch") &&
+          refuses(engine, R"({"reader":{"touch":"sideways"}})", "up_down") &&
+          refuses(engine, R"({"voice":{"feet":"fly"}})", "hang"), "A wrong touch is explained and changes nothing");
 }
 
 // Patterns, tuning, loop, patches and the live link
@@ -270,8 +454,9 @@ void checkMusicLab() {
 int main(int argc, char** argv) {
     using namespace temple;
     const std::string part = argc > 1 ? argv[1] : "";
-    if (part != "hall") checkMusicLab();
-    if (part == "lab") {
+    if (part.empty() || part == "lab") checkMusicLab();
+    if (part.empty() || part == "blocks") checkBlocks();
+    if (part == "lab" || part == "blocks") {
         std::cout << "\nTotal failures: " << gFailures << "\n";
         return gFailures == 0 ? 0 : 1;
     }

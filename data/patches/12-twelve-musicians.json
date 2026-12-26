@@ -1,0 +1,24 @@
+{
+  "patch": 1,
+  "name": "Twelve Musicians",
+  "note": "The carved piers around the dance floor play in a circle of eight beats: drums, strings, flute, bell and cymbals. Each strikes a block of its own.",
+  "temple": "lepakshi",
+  "listener": [0, -8, -90],
+  "tuning": {"scale": "kafi", "root": "A", "just": true},
+  "voice": {"hardness": 0.6, "shimmer": 0.15, "decay_scale": 0.75},
+  "tempo": {"bpm": 92, "swing": 0.15, "climb_beats": 0.75},
+  "play": true,
+  "seed": 12,
+  "grid": [
+    {"pillar": 28, "steps": "X.....x...x.x...", "touch": 1},
+    {"pillar": 29, "steps": "..x.x..o..x..ooo", "touch": 4},
+    {"pillar": 30, "steps": "x.......x..x....", "touch": 2},
+    {"pillar": 49, "steps": "......x.......x.", "touch": 4},
+    {"pillar": 35, "steps": "....x.......o...............x...", "touch": "up"},
+    {"pillar": 27, "steps": "..o...o...o...o.", "touch": 3},
+    {"pillar": 41, "steps": "X..............................."},
+    {"pillar": 36, "steps": "x...............................", "touch": 5}
+  ],
+  "drone": {"on": true, "level": 0.24},
+  "room": {"reverb_wet": 0.38, "sympathy": 0.2}
+}

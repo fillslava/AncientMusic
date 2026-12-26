@@ -1,4 +1,5 @@
 #include "core/TempleModel.h"
+#include "core/PillarShape.h"
 #include "core/TuningSystem.h"
 
 #include <algorithm>
@@ -42,47 +43,11 @@ std::filesystem::path TempleModel::resolveDataDir(const std::filesystem::path& h
     return hint;
 }
 
-void TempleModel::populateMoldingProfile(PillarSpec& p) {
-    // Sculpt realistic Hoysala / ancient temple vertical molding profile w(y) in [0..63]
-    // Plinth base (0..10), tapered & lathe-turned kalasha/bell rings (11..52), capital abacus (53..63)
-    const float baseR = p.baseRadiusM;
-    const float foldFactor = (p.symmetryFold >= 64) ? 0.14f :
-                             (p.symmetryFold >= 16) ? 0.11f :
-                             (p.symmetryFold == 8)  ? 0.08f : 0.06f;
-
-    for (int i = 0; i < kVerticalTiers; ++i) {
-        float t = static_cast<float>(i) / static_cast<float>(kVerticalTiers - 1);
-        float r = baseR;
-
-        if (t < 0.14f) {
-            // Square/stepped plinth base
-            float u = t / 0.14f;
-            r = baseR * (1.28f - 0.22f * u + 0.05f * std::sin(u * kPi * 3.0f));
-        } else if (t > 0.86f) {
-            // Flared capital + bracket abacus
-            float u = (t - 0.86f) / 0.14f;
-            r = baseR * (0.96f + 0.34f * u + 0.06f * std::sin(u * kPi * 2.0f));
-        } else {
-            // Main shaft: bell/vase (kalasha) lathe-turned rings
-            float u = (t - 0.14f) / 0.72f;
-            float bellCurve = 1.0f + 0.16f * std::sin(u * kPi) - 0.08f * std::cos(u * kPi * 2.0f);
-            float rings = foldFactor * std::sin(u * kPi * 10.0f) + 0.04f * std::cos(u * kPi * 22.0f);
-            if (p.shape.find("Narasimha") != std::string::npos) {
-                rings += 0.09f * std::sin(u * kPi * 16.0f);
-            } else if (p.shape.find("Central") != std::string::npos) {
-                bellCurve += 0.10f * std::sin(u * kPi * 3.0f);
-            }
-            r = baseR * (bellCurve + rings);
-        }
-
-        p.profileRadius[i] = std::max(0.12f, r);
-    }
-}
-
 bool TempleModel::loadPreset(TemplePresetId preset, const std::filesystem::path& dataDir) {
     presetId_ = preset;
     pillars_.clear();
     bluestones_.clear();
+    solids_.clear();
     defaultListener_ = ListenerPose{{0.0f, 1.6f, 0.0f}, 0.0f, 0.0f};
 
     switch (preset) {
@@ -99,6 +64,9 @@ bool TempleModel::loadPreset(TemplePresetId preset, const std::filesystem::path&
             return true;
         case TemplePresetId::Suleymaniye:
             buildSuleymaniye();
+            return true;
+        case TemplePresetId::Lepakshi:
+            buildLepakshi();
             return true;
     }
     return false;
@@ -152,7 +120,7 @@ bool TempleModel::buildBelur42(const std::filesystem::path& dataDir) {
         // Inverse-width scaling: lower frequency = physically wider pillar shaft
         p.baseRadiusM = std::clamp(38.0f / std::max(p.baseHzAt440, 50.0f), 0.22f, 0.56f);
         p.instrument = InstrumentType::ModalBell;
-        populateMoldingProfile(p);
+        shapePillar(p, presetId_);
 
         if (p.ring == 1) ring1.push_back(p);
         else if (p.ring == 2) ring2.push_back(p);
@@ -310,7 +278,7 @@ void TempleModel::buildHalebidu125() {
         p.heightM = room_.heightM;
         p.baseRadiusM = i < 4 ? .52f : i < 8 ? .31f : i < 16 ? .39f : i < 22 ? .29f : .22f;
         p.position = pos;
-        populateMoldingProfile(p);
+        shapePillar(p, presetId_);
         pillars_.push_back(p);
     };
     for (int i=0; i<24; ++i) addPillar(i,sites[i].front());
@@ -359,7 +327,7 @@ void TempleModel::buildElCastillo() {
         float angle = (static_cast<float>(i) / 13.0f) * 2.0f * kPi;
         float r = 7.0f;
         p.position = {r * std::cos(angle), 0.0f, r * std::sin(angle)};
-        populateMoldingProfile(p);
+        shapePillar(p, presetId_);
         pillars_.push_back(p);
     }
 }
@@ -402,7 +370,7 @@ void TempleModel::buildStonehenge() {
         p.baseRadiusM = 0.74f;
         float angle = ((static_cast<float>(i)+.5f) / 30.0f) * 2.0f * kPi;
         p.position = {15.0f * std::cos(angle), 0.0f, 15.0f * std::sin(angle)};
-        populateMoldingProfile(p);
+        shapePillar(p, presetId_);
         pillars_.push_back(p);
     }
     for (int i = 0; i < 10; ++i) {
@@ -421,7 +389,7 @@ void TempleModel::buildStonehenge() {
         const float offset = (i%2 == 0 ? -1.35f : 1.35f);
         p.position = {7.5f*std::cos(angle) - offset*std::sin(angle), 0.f,
                       7.5f*std::sin(angle) + offset*std::cos(angle)};
-        populateMoldingProfile(p);
+        shapePillar(p, presetId_);
         pillars_.push_back(p);
     }
     for (const auto& p : pillars_)
@@ -460,7 +428,7 @@ void TempleModel::buildSuleymaniye() {
         p.heightM = 22.0f;
         p.baseRadiusM = 1.95f;
         p.position = piers[i];
-        populateMoldingProfile(p);
+        shapePillar(p, presetId_);
         pillars_.push_back(p);
     }
     for (int i = 0; i < 13; ++i) {
@@ -477,9 +445,154 @@ void TempleModel::buildSuleymaniye() {
         p.baseRadiusM = i < 12 ? .62f : 1.45f;
         p.position = i < 12 ? Vec3{-27.f+10.8f*(i%6),0,i<6 ? 19.f : -19.f}
                             : Vec3{27.5f,0,0};
-        populateMoldingProfile(p);
+        shapePillar(p, presetId_);
         pillars_.push_back(p);
     }
+}
+
+// 781 pillars. The counts per hall, the shapes and their tones follow the measurements
+// played by Frozen Music after D. Hanumantha Rao's survey (Deccan College, 1985). No plan
+// with dimensions was at hand: the order of the halls and the compass directions are
+// documented, the distances between them are an approximation.
+void TempleModel::buildLepakshi() {
+    name_ = "Veerabhadra Temple (Lepakshi)";
+    location_ = "Lepakshi, Andhra Pradesh, India (c. 1530 CE)";
+
+    room_ = RoomGeometry{};
+    room_.lengthM = 92.0f;
+    room_.widthM = 104.0f;
+    room_.heightM = 4.2f;
+    room_.hasDome = false;
+    room_.octaveAbsorption = {0.02f, 0.02f, 0.02f, 0.03f, 0.04f, 0.05f}; // Granite
+    room_.targetRT60 = 1.9f; // Estimate for a granite hall that is open to its courtyard
+    room_.liveVolumeM3 = 7000.0f; // Dance hall and inner halls under one roof
+    room_.wallReflection = {0.5f, 0.5f, 0.5f, 0.5f};
+    room_.floorReflection = 0.6f;
+
+    // East is +X, north is -Z. The temple faces north.
+    constexpr float kBay = 2.9f, kFloorZ = -8.0f;
+    defaultListener_ = ListenerPose{{0.0f, 1.6f, kFloorZ}, kPi / 2, 0.0f}; // Dance floor, towards the shrine
+
+    struct Family { const char* shape; float hz, height; int fold; };
+    static const Family kFamilies[] = {
+        {"Hall Pillar", 523, 3.9f, 8},     {"Hanging Pillar", 523, 3.9f, 8},     {"Three-block Pillar", 487, 3.9f, 8},
+        {"Double Pillar", 271, 3.9f, 4},   {"Corner Pillar", 352, 3.9f, 4},      {"Eight-sided Pillar", 470, 3.9f, 8},
+        {"Musician Pier", 226, 3.9f, 4},   {"Creeper Pillar", 528, 3.2f, 16},    {"Cloister Pillar", 504, 2.5f, 8},
+        {"Gate Pillar", 430, 4.1f, 8},     {"Swing Pillar", 610, 4.4f, 8},       {"Wedding Pillar", 300, 3.6f, 8}};
+    enum { Hall, Hanging, Three, Twin, Corner, Eight, Musician, Creeper, Cloister, Gate, Swing, Wedding };
+    // One finished stone per family, copied to every place it stands
+    std::vector<PillarSpec> stones;
+    for (const auto& f : kFamilies) {
+        PillarSpec p;
+        p.shape = f.shape;
+        p.symmetryFold = f.fold;
+        p.baseHzAt440 = f.hz;
+        p.noteAt440 = TuningSystem{}.analyzeFrequency(f.hz).noteName;
+        p.heightM = f.height;
+        p.baseRadiusM = 143.5f / f.hz; // Half the width: 55 cm of stone at 523 Hz
+        shapePillar(p, presetId_);
+        stones.push_back(p);
+    }
+    auto add = [&](int family, float x, float z, int ring, const char* zone) -> PillarSpec& {
+        auto& p = pillars_.emplace_back(stones[family]);
+        p.id = static_cast<int>(pillars_.size());
+        p.position = {x, 0.0f, z};
+        p.ring = ring;
+        p.ringName = zone;
+        return p;
+    };
+
+    // 1-70: the dance hall, row by row from the south, each row from the east. Twelve
+    // musicians' piers surround the open floor.
+    static const InstrumentType kPlayers[12] = {
+        InstrumentType::GlassMallet, InstrumentType::TempleDrum, InstrumentType::TempleDrum,
+        InstrumentType::PluckedString, InstrumentType::BansuriFlute, InstrumentType::BreathDrone,
+        InstrumentType::ModalBell, InstrumentType::PipeOrgan, InstrumentType::GlassMallet,
+        InstrumentType::TempleDrum, InstrumentType::PluckedString, InstrumentType::ModalBell};
+    int player = 0;
+    for (int row = 0; row < 9; ++row)
+        for (int col = 0; col < 8; ++col) {
+            const bool middle = col >= 2 && col <= 5 && row >= 3 && row <= 6;
+            if (middle && col >= 3 && col <= 4 && row >= 4 && row <= 5) continue; // Dance floor
+            const bool side = col == 0 || col == 7;
+            const int family = middle ? Musician : (row == 0 || row == 8) && side ? Corner
+                             : row == 8 ? Twin : side ? Three : Hall;
+            auto& p = add(family, (3.5f - col) * kBay, kFloorZ + (4.5f - row) * kBay, 4, "dance hall");
+            if (middle) p.instrument = kPlayers[player++];
+        }
+    for (float s : {1.0f, -1.0f}) add(Twin, .5f * s * kBay, kFloorZ - 4.5f * kBay, 4, "dance hall");
+    // Number 34 is the one that hangs. The gap is drawn wider than the real few millimetres.
+    auto& hanging = pillars_[33];
+    hanging.shape = stones[Hanging].shape;
+    hanging.hanging = true;
+    hanging.position.y = 0.05f;
+
+    // 71-167: the inner halls and the walk around the shrines
+    for (int row = 0; row < 11; ++row)
+        for (int col = 0; col < 10; ++col) {
+            const bool shrine = (col >= 4 && col <= 5 && row >= 5 && row <= 8) ||
+                                ((col == 1 || col == 8) && (row == 2 || row == 3)) || (col == 8 && row == 6);
+            if (shrine) continue;
+            const bool around = col >= 3 && col <= 6 && row >= 4;
+            const int family = col == 0 || col == 9 ? Three : row < 2 && col >= 3 && col <= 6 ? Twin
+                             : around ? Eight : (row + col) % 2 ? Corner : Hall;
+            add(family, (4.5f - col) * kBay, kFloorZ + (5.5f + row) * kBay, 3, "inner halls");
+        }
+
+    // 168-204: north gate, east and west gates, inner gate and a lamp pillar on the axis
+    for (int row = 0; row < 4; ++row)
+        for (float x : {-1.7f, 1.7f, -4.6f, 4.6f}) add(Gate, x, -50.2f + 2.9f * row, 2, "gates");
+    for (float s : {1.0f, -1.0f})
+        for (int i = 0; i < 3; ++i)
+            for (float z : {-1.9f, 1.9f}) add(Gate, s * (44.4f - 2.8f * i), z, 2, "gates");
+    for (float z : {-29.4f, -26.6f})
+        for (float x : {-1.7f, 1.7f, -4.6f, 4.6f}) add(Gate, x, z, 2, "gates");
+    add(Gate, 0.0f, -35.5f, 2, "gates");
+
+    // 205-246, 247-284, 285-288: hall of creepers, marriage hall without a roof, swing pavilion
+    for (int row = 0; row < 7; ++row)
+        for (int col = 0; col < 6; ++col)
+            add(Creeper, -28.5f + (col - 2.5f) * kBay, 15.0f + (row - 3) * kBay, 2, "hall of creepers");
+    for (int row = 0; row < 7; ++row)
+        for (int col = 0; col < 6; ++col)
+            if (!((col == 2 || col == 3) && (row == 3 || row == 4)))
+                add(Wedding, -28.0f + (col - 2.5f) * 2.6f, 34.5f + (row - 3) * 2.6f, 2, "marriage hall");
+    for (float z : {-11.2f, -6.8f})
+        for (float x : {-35.2f, -30.8f}) add(Swing, x, z, 2, "swing pavilion");
+
+    // 289-418: eight small halls in the outer courtyard
+    struct Court { float x, z; int across, along; };
+    for (const auto& c : {Court{28,-36,4,4}, {28,-24,4,4}, {28,-12,4,4}, {28,11.5f,4,4}, {28,22.5f,4,4}, {28,35.5f,3,6},
+                          {-28,-36,4,4}, {-28,-24,4,4}})
+        for (int row = 0; row < c.along; ++row)
+            for (int col = 0; col < c.across; ++col)
+                add((row + col) % 2 ? Eight : Corner, c.x + 2.5f * (col - .5f * (c.across - 1)),
+                    c.z + 2.5f * (row - .5f * (c.along - 1)), 2, "small halls");
+
+    // 419-781: the cloister along the outer wall, clockwise from the north gate, three rows deep
+    auto bay = [&](Vec3 outer, Vec3 inward) {
+        for (int k = 0; k < 3; ++k)
+            add(Cloister, outer.x + 2.8f * k * inward.x, outer.z + 2.8f * k * inward.z, 1, "cloister");
+    };
+    for (int i = 0; i < 14; ++i) bay({7.2f + 37.2f / 13 * i, 0, -50.4f}, {0, 0, 1});
+    for (int i = 0; i < 15; ++i) bay({44.4f, 0, -42.0f + 37.4f / 14 * i}, {-1, 0, 0});
+    for (int i = 0; i < 15; ++i) bay({44.4f, 0, 4.6f + 37.4f / 14 * i}, {-1, 0, 0});
+    for (int i = 0; i < 33; ++i) bay({44.4f - 2.775f * i, 0, 50.4f}, {0, 0, -1});
+    for (int i = 0; i < 15; ++i) bay({-44.4f, 0, 42.0f - 37.4f / 14 * i}, {1, 0, 0});
+    for (int i = 0; i < 15; ++i) bay({-44.4f, 0, -4.6f - 37.4f / 14 * i}, {1, 0, 0});
+    for (int i = 0; i < 14; ++i) bay({-44.4f + 37.2f / 13 * i, 0, -50.4f}, {0, 0, 1});
+
+    using enum Solid::Kind;
+    solids_ = {
+        // Inner enclosure with a north gate and a south gateway
+        {-17.3f, -28.3f, -5.6f, -27.7f, 3.4f, Wall}, {5.6f, -28.3f, 17.3f, -27.7f, 3.4f, Wall},
+        {-17.3f, -28.3f, -16.7f, 41.3f, 3.4f, Wall}, {16.7f, -28.3f, 17.3f, 41.3f, 3.4f, Wall},
+        {-17.3f, 40.7f, -1.8f, 41.3f, 3.4f, Wall}, {1.8f, 40.7f, 17.3f, 41.3f, 3.4f, Wall},
+        // Veerabhadra's sanctum, the shrines on both sides and the cave chamber
+        {-2.7f, 21.2f, 2.7f, 32.4f, 4.0f, Shrine}, {8.9f, 12.5f, 11.4f, 17.9f, 4.0f, Shrine},
+        {-11.4f, 12.5f, -8.9f, 17.9f, 4.0f, Shrine}, {-11.2f, 24.3f, -9.1f, 26.4f, 4.0f, Shrine},
+        // The seven-headed serpent
+        {-27.0f, -16.6f, -22.4f, -12.0f, 1.2f, Sculpture}};
 }
 
 Vec3 TempleModel::walkablePosition(Vec3 p) const {
@@ -506,6 +619,16 @@ Vec3 TempleModel::walkablePosition(Vec3 p) const {
             }
         }
         for (const auto& stone : bluestones_) avoid(stone.position,.53f);
+        for (const auto& s : solids_) {
+            // Step out through the nearest side.
+            const float west = p.x-(s.x0-.35f), east = s.x1+.35f-p.x, north = p.z-(s.z0-.35f), south = s.z1+.35f-p.z;
+            const float least = std::min({west,east,north,south});
+            if (least <= 0) continue;
+            if (least == west) p.x -= west;
+            else if (least == east) p.x += east;
+            else if (least == north) p.z -= north;
+            else p.z += south;
+        }
         if (presetId_==TemplePresetId::Halebidu125) {
             // Keep the walk around both Nandi plinths open.
             if (std::abs(p.x-14.f)<2.57f && std::abs(std::abs(p.z)-9.f)<1.33f) {
@@ -528,13 +651,13 @@ Vec3 TempleModel::walkablePosition(Vec3 p) const {
 }
 
 const PillarSpec* TempleModel::findPillarById(int id) const {
-    for (const auto& p : pillars_) {
-        if (p.id == id) return &p;
-    }
-    return nullptr;
+    const int index = findPillarIndexById(id);
+    return index < 0 ? nullptr : &pillars_[index];
 }
 
 int TempleModel::findPillarIndexById(int id) const {
+    // Halls number their pillars in order.
+    if (id >= 1 && id <= static_cast<int>(pillars_.size()) && pillars_[id - 1].id == id) return id - 1;
     for (size_t i = 0; i < pillars_.size(); ++i) {
         if (pillars_[i].id == id) return static_cast<int>(i);
     }

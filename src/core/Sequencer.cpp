@@ -78,7 +78,7 @@ void Sequencer::rebuildSchedule(double startTimeSec, const TempleModel& model) {
         cycleDurationSec_ = schedule_.empty() ? 8.0 : (schedule_.back().triggerTimeSec - startTimeSec + 3.0);
     } else if (mode_ == SequenceMode::PilgrimWalk) {
         // Clockwise through pillars 1..N (2 seconds per pillar in interactive mode)
-        double step = 2.0;
+        double step = pillars.size() > 200 ? 0.5 : 2.0;
         for (size_t i = 0; i < pillars.size(); ++i) {
             schedule_.push_back({startTimeSec + static_cast<double>(i) * step, static_cast<int>(i), 0.85f});
         }
@@ -89,6 +89,13 @@ void Sequencer::rebuildSchedule(double startTimeSec, const TempleModel& model) {
         double beat = 0.75;
         for (size_t i = 0; i < pillars.size(); ++i) {
             float hz = pillars[i].baseHzAt440;
+            if (pillars.size() > 200) {
+                // Of a whole temple, every fifth pillar joins in, once or twice per cycle.
+                if (i % 5) continue;
+                for (int step = static_cast<int>(i / 5 % 16); step < 16; step += hz < 400 ? 16 : 8)
+                    schedule_.push_back({startTimeSec + .5 * step * beat + (i / 80 % 4) * .05, static_cast<int>(i), .40f});
+                continue;
+            }
             const bool twin = model.presetId() == TemplePresetId::Halebidu125;
             // Stagger the registers to avoid a 125-voice unison on every beat.
             if (twin) {

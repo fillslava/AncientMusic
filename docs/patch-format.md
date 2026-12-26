@@ -2,7 +2,7 @@
 
 A patch is one JSON file that holds a complete musical idea: the hall, where you stand, the tuning, the instruments and everything that plays. The app saves and loads patches, and MCP clients send them to the app or to the renderer.
 
-Nine ready-made patches are in [data/patches](../data/patches). **Save idea** in the app writes yours to `my-patches`. Both folders appear in the same menu.
+Fifteen ready-made patches are in [data/patches](../data/patches). **Save idea** in the app writes yours to `my-patches`. Both folders appear in the same menu.
 
 ```json
 {
@@ -32,7 +32,7 @@ The whole patch is checked before anything changes. An unknown field or a value 
 
 | Field | Meaning |
 |---|---|
-| `temple` | `belur`, `halebidu`, `el_castillo`, `stonehenge` or `suleymaniye`. A change of hall clears instruments, grid and loop. |
+| `temple` | `belur`, `halebidu`, `el_castillo`, `stonehenge`, `suleymaniye` or `lepakshi`. A change of hall clears instruments, grid and loop. |
 | `listener` | `[x, z, yaw_degrees]`. X and Z are metres from the centre of the hall. Yaw 0 faces +X, which is the east door at Belur. |
 
 ### `room`
@@ -75,6 +75,19 @@ Instruments: `modal_bell`, `bansuri_flute`, `pipe_organ`, `rubbed_stone`, `profi
 | `stone_morph` | 0–1 | Bronze to soapstone |
 | `decay_scale` | 0.3–2.5 | Ring time of the instruments |
 | `flute_octave_shift` | 0–3 | Octaves above the pillar's own pitch |
+| `feet` | | `as_built`, `stand` or `hang`. A hanging pillar swings at its foot and adds a hum about 2.7 octaves below its own tone. `as_built` lets only the hanging pillar of Lepakshi do so. |
+
+### Touch
+
+A pillar is a stack of blocks. Each block has its own width, and with it its own note: a wide block rings lower and louder, a narrow one higher and softer. A touch says how a strike meets the stack. The reader, a grid row and a loop note can each have one.
+
+| Touch | Meaning |
+|---|---|
+| `"whole"` | The pillar as one stone. This is the default. |
+| `"up"`, `"down"` | Every block in turn, from the floor or from the top. Tall blocks last longer. |
+| `"up_down"` | Up and back down |
+| `"chord"` | All blocks at once |
+| `1`, `2`, … | One block, counted from the floor. `describe_pillar` in the MCP server lists them, and so does the panel of the selected pillar. |
 
 ## What plays
 
@@ -83,7 +96,7 @@ The reader, the grid and the loop share one clock and can run together.
 | Field | Meaning |
 |---|---|
 | `play` | true starts the clock |
-| `tempo` | `bpm` 20–300, `swing` 0–1 |
+| `tempo` | `bpm` 20–300, `swing` 0–1, `climb_beats` 0.05–16. The last is the time a touch takes from floor to top. |
 | `seed` | Whole number. The same seed repeats the same chances. |
 | `click` | Metronome on or off |
 | `drone` | `on` and `level` 0–1. Tanpura-like strings on the home note and its fifth, or the fourth in scales without a fifth. |
@@ -94,7 +107,7 @@ A playhead crosses the floor plan and strikes each pillar it touches.
 
 | Field | Range | Meaning |
 |---|---|---|
-| `mode` | | `off`, `radar` (a turning arm), `ripple` (a growing ring), `sweep` (a crossing wall) or `carving` (climbs one pillar and plays its mouldings) |
+| `mode` | | `off`, `radar` (a turning arm), `ripple` (a growing ring), `sweep` (a crossing wall), `carving` (climbs one pillar and plays its mouldings) or `rise` (a level sheet of light that climbs all pillars together and plays each block it reaches) |
 | `beats` | 0.5–256 | Length of one pass |
 | `arms` | 1–8 | Arms of the radar |
 | `reverse` | true, false | Runs backwards |
@@ -104,15 +117,19 @@ A playhead crosses the floor plan and strikes each pillar it touches.
 | `density` | 1–32 | Most strikes on one step |
 | `chance` | 0–1 | Probability that a touched pillar sounds |
 | `level` | 0–1 | Loudness |
-| `rings` | list of 1–4 | Rings that may sound, such as `[1, 4]` |
+| `rings` | list of 1–4 | Rings that may sound, such as `[1, 4]`. The playhead covers just these. |
 | `pillar` | pillar ID | The pillar that `carving` reads |
+| `own_stone` | true, false | With `carving`: true plays the pillar's own blocks, false the pillars tuned closest to each moulding |
+| `touch` | see [Touch](#touch) | How `radar`, `ripple` and `sweep` play each pillar |
+| `there_and_back` | true, false | The playhead returns the way it came within one pass |
+| `shape` | | Outline of the `ripple`: `circle`, `square`, `triangle` or `star` |
 
 ### `grid`
 
 Up to eight rows. Each row is one pillar:
 
 ```json
-{"pillar": 31, "steps": "X.....x...x.....", "chance": 0.8, "mute": false}
+{"pillar": 31, "steps": "X.....x...x.....", "chance": 0.8, "mute": false, "touch": "up"}
 ```
 
 `steps` has one character per sixteenth note, up to 32: `X` loud, `x` normal, `o` soft, `.` silent. Rows of different lengths drift against each other. A `grid` list replaces all rows. `"grid_on": false` silences the grid and keeps its rows.
@@ -124,4 +141,4 @@ Up to eight rows. Each row is one pillar:
 | `bars` | 1–16 | Length in bars of four beats |
 | `snap` | 0–12 | Steps per beat for recorded notes. 0 keeps your timing. |
 | `mute` | true, false | Silences the loop and keeps it |
-| `notes` | up to 1024 | `[beat, pillar_id, velocity]`. An optional fourth number is the recording layer. |
+| `notes` | up to 1024 | `[beat, pillar_id, velocity]`. An optional fourth item is the recording layer, a fifth the [touch](#touch). |

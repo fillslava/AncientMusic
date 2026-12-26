@@ -1,4 +1,5 @@
 #include "core/Score.h"
+#include "core/Patch.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cmath>
@@ -29,6 +30,7 @@ Score Score::parse(const json& args, const TempleModel& hall, uint32_t sampleRat
     s.referenceA4Hz = setting("reference_a4_hz", s.referenceA4Hz, 380, 480);
     s.decayScale = setting("decay_scale", s.decayScale, 0.3f, 2.5f);
     s.stoneMorph = setting("stone_morph", s.stoneMorph, 0, 1);
+    s.climbBeats = setting("climb_beats", s.climbBeats, 0.05f, 16);
     s.wet = setting("reverb_wet", s.wet, 0, 1);
     s.rt60Scale = setting("rt60_scale", s.rt60Scale, 0.3f, 3);
     if (args.contains("flute_octave_shift")) {
@@ -56,15 +58,20 @@ Score Score::parse(const json& args, const TempleModel& hall, uint32_t sampleRat
         throw std::invalid_argument("Supply 1 to 4096 events");
     const auto frames = static_cast<uint32_t>(s.durationSec * sampleRate);
     for (const auto& row : events) {
-        if (!row.is_array() || row.size() != 3)
-            throw std::invalid_argument("Each event must be [beat, pillar_id, velocity]");
+        if (!row.is_array() || row.size() < 3 || row.size() > 4)
+            throw std::invalid_argument("Each event must be [beat, pillar_id, velocity] or [beat, pillar_id, velocity, touch]");
         double beat = number(row[0], 0, 900, "beat");
         auto frame = std::llround(beat * 60.0 * sampleRate / s.bpm);
         if (frame >= frames) throw std::invalid_argument("Event falls outside duration_sec");
         int idx = index(row[1]);
         if (!assigned[idx]) throw std::invalid_argument("Missing voice for pillar " + row[1].dump());
         float velocity = static_cast<float>(number(row[2], 0.001, 1, "velocity"));
-        s.hits.push_back({static_cast<uint32_t>(frame), idx, velocity});
+        const auto& pillar = hall.pillars()[idx];
+        const int touch = row.size() == 4 ? touchFromJson(row[3], &pillar, "Event touch") : Touch::Whole;
+        spreadTouch(pillar, touch, [&](int tier, float at, float gain) {
+            const auto when = frame + std::llround(at * s.climbBeats * 60.0 * sampleRate / s.bpm);
+            if (when < frames) s.hits.push_back({static_cast<uint32_t>(when), idx, velocity * gain, tier});
+        });
     }
     std::stable_sort(s.hits.begin(), s.hits.end(),
                      [](const Hit& a, const Hit& b) { return a.frame < b.frame; });

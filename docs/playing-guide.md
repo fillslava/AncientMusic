@@ -11,7 +11,7 @@ Get [AncientMusic for Windows x64](https://github.com/fillslava/AncientMusic/rel
 Open the **Make** tab on the left and press **Surprise me**. Press it again for another idea, or steer the one you have:
 
 - **Change a bit** varies two or three details. **Go back** returns to the setup you had before the last new idea, up to 40 times.
-- **Ready-made ideas** opens nine finished patches and everything you saved yourself. Start with *Temple clock*, *Night drums* and *Heavy air* to hear three very different uses of the same hall.
+- **Ready-made ideas** opens fifteen finished patches and everything you saved yourself. Start with *Temple clock*, *Night drums* and *Heavy air* to hear three very different uses of the same hall. *The Hanging Pillar* and *Rising Light* take you to Lepakshi.
 - **Play** and **Pause** start and stop the clock that readers, steps and loop share. **Stop all** also silences what still rings.
 
 ### Read the building
@@ -21,9 +21,24 @@ Open the **Make** tab on the left and press **Surprise me**. Press it again for 
 | **Radar** | An arm turns around the centre | Two arms and 32 beats for a slow canon |
 | **Ripple** | A ring grows from the centre | **Around me**, then walk while it plays |
 | **Sweep** | A wall of light crosses the hall | Turn **Direction** by 90 degrees and hear the plan as another melody |
+| **Rise** | A sheet of light climbs all pillars at once | **There and back** with a slow **Beats** setting |
 | **Carving** | Light climbs one pillar | Select a pillar, then **Read the selected one** |
 
+**Ripple** can grow as a circle, square, triangle or star. **There and back** sends any reader home the way it came.
+
 **Rhythm** pulls the hits onto a grid. Set it to **Off** to hear the true spacing of the stones. **At once** limits how many pillars sound on one step, **Luck** leaves some out, and the four check boxes choose which rings of pillars take part.
+
+### Play a pillar by its height
+
+Most of these pillars are stacks of blocks: a square foot, a round drum, a thin neck, a wide crown. Each block has a note of its own. Wide blocks ring low and loud, narrow ones high and soft.
+
+- **Click low or high** on a pillar to play the block under the mouse. It glows a little before you click.
+- **Hold and slide** along the pillar to run through its blocks, or across to the next pillar.
+- **Where I point**, above the pads, changes the hand: the whole pillar, floor to top, top to floor, up and down, or all blocks at once.
+- Set the pads to **One pillar**. The first pads are now the blocks of the selected pillar, floor first, and the ones after them run through it.
+- The panel on the right draws the selected pillar from the side, with a note on each block. Click there too.
+- **Each pillar** under **Read the building** makes the light climb every pillar it meets. **Climb** sets how long that takes.
+- **Stack its blocks** in **Steps** writes one row per block, ready for you to rearrange.
 
 ### Notes
 
@@ -69,7 +84,7 @@ Choose your microphone as the Windows default input. Put on headphones, start at
 2. Turn **Echoes on** off to compare. At full voice mix the monitor goes quiet. Turn the room back on, face a nearby wall and repeat. Try **First echoes** at 0.45, **Hall sound** at 0.61, and **Echo length** at 1.38. The target time is a model setting. Decay varies with position and frequency.
 3. Let the pillars answer again. Hum near a tuned pitch until you hear a second tone bloom. Use **Test chant** to try this with the mic off. **Record take** captures the stereo mix with any active mic. Press **Space** to silence playback and turn off the microphone. Click **Save take** to finish recording.
 
-## Four more places to play
+## Five more places to play
 
 Choose a place at the top of the **Hall** tab. Press **M** to see all playable positions. Each note name has its own color, a white ring marks the selected voice, and green marks your ears. Hover for a name and pitch. Click to strike or **Shift-click** to move. Press **M** to return to eye level.
 
@@ -88,6 +103,20 @@ The 13 playable altars form a musical circle in front of the pyramid. Play a sho
 ### Stonehenge
 
 Choose **Approach**, then walk toward the taller pairs. Strike an outer upright and an inner upright. The model shows a reconstructed complete ring with lintels, five pairs of larger stones and two settings of smaller bluestones. The 30 outer and ten inner sarsen uprights are playable. The layout draws on [English Heritage’s description](https://www.english-heritage.org.uk/visit/places/stonehenge/history-and-stories/history/description/).
+
+### Lepakshi
+
+The Veerabhadra temple has 781 pillars here, and one of them does not touch the ground. Choose **Hanging pillar** in the **Hall** tab. Pillar 34 stands on the edge of the dance floor with a red cloth pulled through the gap below it. Strike it, then strike a neighbour. Because its foot is free, it swings, and a deep hum appears far below its own tone. In the **Sound** tab, **All stand** puts it on the floor and the hum goes. **All hang** lifts every pillar.
+
+Three things to try:
+
+1. Close your eyes and let someone else click pillars around the dance floor. Find the one that hangs by ear.
+2. Open *Seventy Pillars*. A wall of light walks through the dance hall and every pillar sounds from floor to ceiling.
+3. Open *Twelve Musicians*. The carved piers around the dance floor are drummers, string players, a flute and cymbals, and each strikes a block of its own.
+
+At most 160 stones ring at the same time. When all 781 are asked to sound, the loudest and newest ones win.
+
+The pillar counts, the shapes of the blocks and the way of reading them follow a transcript of the Unfrozen Music film *What Does the Temple of the Hanging Pillar Sound Like?*, which cites D. Hanumantha Rao's *Lepakshi Temple* (1985). The arrangement of the courts, gates, hanging pillar, serpent and marriage hall follows [published plans and descriptions](https://www.indiancolumbusheritage.com/2025/10/lepakshi-temple-layout-veerabhadra.html). We found no published survey with distances, so the spacing between the halls is an estimate. The hum uses the textbook ratio between a bar held at one end and a bar held at both, about one to 6.4. The transcript gives other numbers.
 
 ### Süleymaniye
 
@@ -188,6 +217,6 @@ The server has a private engine for its own experiments and renders. Those never
 
 See [first-phrase.json](../data/first-phrase.json) for the two-bar exercise and [river-of-steps.json](../data/river-of-steps.json) for the full piece.
 
-Each event is `[beat, pillar_id, velocity]`. Beat zero starts the score. At 72 BPM, beat 0.5 arrives about 417 ms later. Put two events at the same beat to play a chord. Velocity ranges from 0.001 to 1. Each played ID must belong to exactly one group in `voices`. Groups can use `glass_mallet`, `modal_bell`, `bansuri_flute`, `breath_drone`, `pipe_organ`, `rubbed_stone`, `profile_wavetable`, `plucked_string` or `temple_drum`.
+Each event is `[beat, pillar_id, velocity]`. An optional fourth item is a [touch](patch-format.md#touch), such as `"up"` or `3`, and `climb_beats` sets how long a climb takes. Beat zero starts the score. At 72 BPM, beat 0.5 arrives about 417 ms later. Put two events at the same beat to play a chord. Velocity ranges from 0.001 to 1. Each played ID must belong to exactly one group in `voices`. Groups can use `glass_mallet`, `modal_bell`, `bansuri_flute`, `breath_drone`, `pipe_organ`, `rubbed_stone`, `profile_wavetable`, `plucked_string` or `temple_drum`.
 
 `render_score` uses the active hall and listener. The score supplies its own tuning, instrument assignments and room mix. Defaults are 72 BPM and A4 = 440 Hz. Up to 4,096 strikes fit in 0.5–180 seconds. Set `duration_sec` long enough to include the final decay. Optional `normalize_peak_dbfs` sets the output peak between −24 and −1 dBFS. Omit it for level comparisons. Output names are relative to the configured renders folder.

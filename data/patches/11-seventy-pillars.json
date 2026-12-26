@@ -1,0 +1,19 @@
+{
+  "patch": 1,
+  "name": "Seventy Pillars",
+  "note": "A wall of light walks north through the dance hall. Row by row, every pillar sounds from the floor to the ceiling.",
+  "temple": "lepakshi",
+  "listener": [0, -8, -90],
+  "tuning": {"scale": "durga", "root": "C", "just": true},
+  "instruments": {"all": "glass_mallet", "modal_bell": [34], "plucked_string": ["ring 4"]},
+  "voice": {"hardness": 0.45, "shimmer": 0.2, "decay_scale": 1.1},
+  "tempo": {"bpm": 60, "climb_beats": 1.5},
+  "play": true,
+  "seed": 70,
+  "reader": {"mode": "sweep", "angle_deg": -90, "beats": 40, "snap": 0, "touch": "up", "level": 0.34, "rings": [4]},
+  "grid": [
+    {"pillar": 34, "steps": "X..............................."}
+  ],
+  "drone": {"on": true, "level": 0.26},
+  "room": {"reverb_wet": 0.42, "sympathy": 0.15}
+}

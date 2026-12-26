@@ -14,6 +14,9 @@ struct SiteVertex {
 struct Architecture {
     std::vector<SiteVertex> vertices;
     int cutawayCount = 0;
+    // Slabs that keep the sun out, for sites whose daylight is worked out in advance
+    struct RoofSlab { float x0, z0, x1, z1, height; };
+    std::vector<RoofSlab> roofs;
 };
 
 Architecture buildArchitecture(const TempleModel& temple);

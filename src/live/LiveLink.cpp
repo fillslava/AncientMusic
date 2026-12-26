@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <stdexcept>
+#include <set>
 
 namespace temple {
 using json = nlohmann::json;
@@ -209,21 +210,22 @@ json handleLiveRequest(AudioEngine& engine, const json& request) {
             if (!(bpm >= 20 && bpm <= 300)) throw std::invalid_argument("bpm must be between 20 and 300");
             if (!events.is_array() || events.empty() || events.size() > kMaxNotes)
                 throw std::invalid_argument("Send 1 to 512 events, or use a loop in a patch for longer music");
-            struct Note { int index; float velocity, delay; };
+            struct Note { int index; float velocity, delay; int touch; };
             std::vector<Note> notes;
             for (const auto& e : events) {
-                if (!e.is_array() || e.size() != 3 || !e[0].is_number() || !e[1].is_number_integer() || !e[2].is_number())
-                    throw std::invalid_argument("Each event must be [beat, pillar_id, velocity]");
+                if (!e.is_array() || e.size() < 3 || e.size() > 4 || !e[0].is_number() || !e[1].is_number_integer() || !e[2].is_number())
+                    throw std::invalid_argument("Each event must be [beat, pillar_id, velocity] or [beat, pillar_id, velocity, touch]");
                 const double beat = e[0], velocity = e[2];
                 const int index = engine.temple().findPillarIndexById(e[1].get<int>());
                 if (index < 0) throw std::invalid_argument("This hall has no pillar " + e[1].dump());
                 if (!(beat >= 0 && beat * 60 / bpm <= 120)) throw std::invalid_argument("Events must fall within two minutes");
                 if (!(velocity > 0 && velocity <= 1)) throw std::invalid_argument("velocity must be above 0 and at most 1");
-                notes.push_back({index, static_cast<float>(velocity), static_cast<float>(beat * 60 / bpm)});
+                const int touch = e.size() == 4 ? touchFromJson(e[3], &engine.temple().pillars()[index], "Event touch") : 0;
+                notes.push_back({index, static_cast<float>(velocity), static_cast<float>(beat * 60 / bpm), touch});
             }
             float last = 0;
             for (const auto& n : notes) {
-                engine.strikePillarByIndex(n.index, n.velocity, n.delay);
+                engine.strikePillarByIndex(n.index, n.velocity, n.delay, n.touch);
                 last = std::max(last, n.delay);
             }
             reply["events"] = notes.size();
@@ -243,6 +245,10 @@ json handleLiveRequest(AudioEngine& engine, const json& request) {
             for (size_t i = 0; i < std::min<size_t>(8, loud.size()); ++i) {
                 const auto& p = engine.temple().pillars()[loud[i].second];
                 ringing.push_back({{"pillar", p.id}, {"hz", engine.pillarHz(p)}, {"instrument", instrumentTypeName(p.instrument)}});
+                // Single blocks that sound, counted from the floor
+                std::set<int> tiers;
+                for (const auto& r : t.ringingTiers) if (r.pillar == loud[i].second && r.tier >= 0) tiers.insert(r.tier + 1);
+                if (!tiers.empty()) ringing.back()["tiers"] = tiers;
             }
             static constexpr const char* kLoop[] = {"empty", "waiting", "recording", "playing"};
             reply["patch"] = patchToJson(engine);

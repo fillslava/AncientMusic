@@ -98,7 +98,10 @@ bool AudioEngine::loadTemplePreset(TemplePresetId preset) {
     micResult_ = {};
     micResult_.excitedPillarIndices.reserve(temple_.pillars().size());
     micResult_.pillarExcitationEnergy.resize(temple_.pillars().size());
-    pendingPulses_.fill(0);
+    pendingPulses_.clear();
+    pendingPulses_.reserve(kMaxPulses);
+    publishedPulses_.clear();
+    publishedPulses_.reserve(kMaxPulses);
     fftInput_.fill(0);
     publishedFft_.fill(0);
     spectrum_.fill(0);
@@ -115,16 +118,25 @@ bool AudioEngine::loadTemplePreset(TemplePresetId preset) {
     lab_.reset(temple_);
     publishedLoopVersion_ = lab_.loopVersion();
     const auto& pillars = temple_.pillars();
-    propagationTail_.assign(pillars.size(), 0);
-    voices_.resize(pillars.size());
     currentPillarFreqs_.resize(pillars.size());
-
+    instruments_.resize(pillars.size());
+    waveOf_.resize(pillars.size());
+    waves_.clear();
+    std::vector<const PillarSpec*> shapes;
     for (size_t i = 0; i < pillars.size(); ++i) {
-        voices_[i].configure(pillars[i], static_cast<float>(sampleRate_));
-        float f = pillarHz(pillars[i]);
-        voices_[i].setFrequency(f);
-        voices_[i].setParams(voiceParams_);
-        currentPillarFreqs_[i] = f;
+        instruments_[i] = pillars[i].instrument;
+        const auto same = std::find_if(shapes.begin(), shapes.end(), [&](const PillarSpec* p) {
+            return p->profileRadius == pillars[i].profileRadius; });
+        waveOf_[i] = static_cast<int>(same - shapes.begin());
+        if (same != shapes.end()) continue;
+        shapes.push_back(&pillars[i]);
+        waves_.push_back(PillarVoice::carvedWave(pillars[i].profileRadius));
+    }
+    slots_.fill({});
+    voices_.resize(kVoices);
+    for (auto& v : voices_) {
+        v.prepare(static_cast<float>(sampleRate_));
+        v.setParams(voiceParams_);
     }
 
     PillarSpec string;
@@ -141,8 +153,10 @@ bool AudioEngine::loadTemplePreset(TemplePresetId preset) {
     std::vector<float> away;
     for (const auto& p : pillars)
         away.push_back(std::hypot(p.position.x - listener_.pos.x, p.position.z - listener_.pos.z));
-    std::nth_element(away.begin(), away.begin() + away.size() / 2, away.end());
-    hallGain_ = std::clamp((1.0f + 0.22f * away[away.size() / 2]) / (1.0f + 0.22f * 9.0f), 1.0f, 2.0f);
+    // Only the nearest pillars count in a temple as large as a village.
+    std::sort(away.begin(), away.end());
+    const size_t close = std::min<size_t>(away.size(), 125);
+    hallGain_ = std::clamp((1.0f + 0.22f * away[close / 2]) / (1.0f + 0.22f * 9.0f), 1.0f, 2.0f);
     droneTail_ = 0;
     droneNext_ = 0.0;
     droneString_ = 0;
@@ -150,7 +164,7 @@ bool AudioEngine::loadTemplePreset(TemplePresetId preset) {
     limitGain_ = 1.0f;
 
     // Two more source slots: the live singer, then the drone strings
-    acoustics_.configure(temple_.room(), pillars.size() + 2, static_cast<float>(sampleRate_));
+    acoustics_.configure(temple_.room(), kVoices + 2, static_cast<float>(sampleRate_));
     acousticsParams_ = acoustics_.params();
     micResonator_.configure(static_cast<float>(sampleRate_), pillars.size());
     waveField_.resize(pillars.size());
@@ -170,7 +184,8 @@ bool AudioEngine::loadTemplePreset(TemplePresetId preset) {
     {
         std::lock_guard<std::mutex> lock(telemetryMutex_);
         telemetry_ = {};
-        telemetry_.activeWavefronts.reserve(kMaxPillars+1);
+        telemetry_.activeWavefronts.reserve(kMaxWavefronts+1);
+        telemetry_.ringingTiers.reserve(kVoices);
         telemetry_.sympatheticallyExcitedPillars.reserve(pillars.size());
         telemetry_.listener = listener_;
         telemetry_.pillarEnvelopes.assign(pillars.size(), 0.0f);
@@ -279,14 +294,66 @@ void AudioEngine::loadScore(Score score, bool play) {
     if (running) startRealtimeAudio(mic);
 }
 
-void AudioEngine::strikeNow(int index, float velocity) {
-    if (index < 0 || index >= static_cast<int>(voices_.size()) || velocity <= 0.0f) return;
-    voices_[index].strike(velocity);
+// Finds the voice of a stone, or lends it one. With every voice busy, the new stroke may
+// take the faintest one, but only if it will be louder there. Velocity 0 never takes any.
+int AudioEngine::claimVoice(int pillar, int tier, float velocity) {
+    int free = -1;
+    for (int i = 0; i < static_cast<int>(kVoices); ++i) {
+        const auto& slot = slots_[i];
+        if (slot.pillar == pillar && slot.tier == tier) return i;
+        if (free < 0 && !slot.tail && !voices_[i].isActive()) free = i;
+    }
+    const auto& pillars = temple_.pillars();
+    if (free < 0) {
+        if (velocity <= 0.0f) return -1;
+        auto heard = [&](int p, float level) {
+            return level / (1.0f + 0.22f * std::hypot(pillars[p].position.x - listener_.pos.x,
+                                                      pillars[p].position.z - listener_.pos.z));
+        };
+        float least = heard(pillar, 0.4f * velocity);
+        for (int i = 0; i < static_cast<int>(kVoices); ++i) {
+            const float level = heard(slots_[i].pillar, voices_[i].loudness());
+            if (level < least) { least = level; free = i; }
+        }
+        if (free < 0) return -1;
+    }
+    const auto& p = pillars[pillar];
+    slots_[free].pillar = pillar;
+    slots_[free].tier = tier;
+    voices_[free].assign({static_cast<uint32_t>(p.id + 1000 * (tier + 1)), p.symmetryFold, p.hanging,
+                          instruments_[pillar], waves_[waveOf_[pillar]].data(), toneOf(p, tier, sounding_),
+                          currentPillarFreqs_[pillar] * PillarVoice::kHangingHum});
+    return free;
+}
+
+int AudioEngine::voicesInUse() const {
+    return static_cast<int>(std::count_if(voices_.begin(), voices_.end(), [](const auto& v) { return v.isActive(); }));
+}
+
+void AudioEngine::perform(int pillar, float velocity, int touch, float delaySec) {
+    if (pillar < 0 || pillar >= static_cast<int>(temple_.pillars().size()) || velocity <= 0.0f) return;
+    const float climb = lab_.climbSeconds();
+    spreadTouch(temple_.pillars()[pillar], touch, [&](int tier, float at, float gain) {
+        const float wait = delaySec + at * climb;
+        if (wait <= 0.0f) strikeNow(pillar, velocity * gain, tier);
+        else if (pending_.size() < kMaxPending)
+            pending_.push_back({frame_ + static_cast<uint64_t>(wait * sampleRate_), pillar, tier, velocity * gain, false});
+    });
+}
+
+void AudioEngine::strikeNow(int index, float velocity, int tier) {
+    if (index < 0 || index >= static_cast<int>(temple_.pillars().size()) || velocity <= 0.0f) return;
     const auto& pillars = temple_.pillars();
     const auto& p = pillars[index];
-    if (index < kMaxPillars) pendingPulses_[index] += velocity;
+    if (tier >= p.tierCount) return;
+    const float height = tier < 0 ? -1.0f : p.tiers[tier].middle();
+    const float hz = toneOf(p, tier, sounding_);
+    const int voice = claimVoice(index, tier, velocity);
+    if (voice >= 0) voices_[voice].strike(velocity, height);
+    if (pendingPulses_.size() < kMaxPulses) pendingPulses_.push_back({index, velocity, tier < 0 ? 0.15f : height});
     if (newWaveCount_ < newWaves_.size())
-        newWaves_[newWaveCount_++] = {p.position, now(), currentPillarFreqs_[index], velocity, p.id};
+        newWaves_[newWaveCount_++] = {{p.position.x, p.position.y + std::max(0.0f, height) * p.heightM, p.position.z},
+                                      now(), hz, velocity, p.id};
 
     // Pillars at the same pitch, an octave or a twelfth away pick up the sound
     // once it has crossed the floor.
@@ -298,7 +365,7 @@ void AudioEngine::strikeNow(int index, float velocity) {
     size_t found = 0;
     for (int i = 0; i < static_cast<int>(pillars.size()); ++i) {
         if (i == index) continue;
-        const float ratio = currentPillarFreqs_[i] / currentPillarFreqs_[index];
+        const float ratio = currentPillarFreqs_[i] / hz;
         float weight = 0.0f;
         for (auto [target, share] : {std::pair{1.0f, 1.0f}, {2.0f, .55f}, {.5f, .4f}, {3.0f, .3f}})
             if (std::abs(ratio / target - 1.0f) < .009f) weight = share; // About 15 cents
@@ -313,7 +380,7 @@ void AudioEngine::strikeNow(int index, float velocity) {
     }
     for (size_t k = 0; k < found && pending_.size() < kMaxPending; ++k) {
         const auto delay = static_cast<uint64_t>(best[k].distance / room.soundSpeed * sampleRate_);
-        pending_.push_back({frame_ + delay, best[k].pillar,
+        pending_.push_back({frame_ + delay, best[k].pillar, -1,
                             0.28f * room.sympathy * velocity * best[k].amount, true});
     }
 }
@@ -340,17 +407,11 @@ void AudioEngine::drainCommands() {
         const Command& cmd = cmdRing_[tail];
         switch (cmd.type) {
             case Command::Type::StrikeIndex:
-                if (cmd.delaySec > 0.0f) {
-                    if (pending_.size() < kMaxPending && cmd.iVal >= 0 && cmd.iVal < static_cast<int>(voices_.size()))
-                        pending_.push_back({frame_ + static_cast<uint64_t>(cmd.delaySec * sampleRate_),
-                                            cmd.iVal, cmd.fVal, false});
-                } else {
-                    strikeNow(cmd.iVal, cmd.fVal);
-                }
+                perform(cmd.iVal, cmd.fVal, cmd.touch, cmd.delaySec);
                 break;
             case Command::Type::PlayIndex:
-                strikeNow(cmd.iVal, cmd.fVal);
-                lab_.played(cmd.iVal, cmd.fVal);
+                perform(cmd.iVal, cmd.fVal, cmd.touch, 0.0f);
+                lab_.played(cmd.iVal, cmd.fVal, cmd.touch);
                 break;
             case Command::Type::SilenceAll:
                 for (auto& v : voices_) v.silence();
@@ -361,6 +422,7 @@ void AudioEngine::drainCommands() {
                 clickLevel_ = limitEnv_ = 0.0f;
                 limitGain_ = 1.0f;
                 pending_.clear();
+                pendingPulses_.clear();
                 newWaveCount_ = 0;
                 lab_.stop();
                 acoustics_.reset();
@@ -370,7 +432,7 @@ void AudioEngine::drainCommands() {
                 micResult_.excitedPillarIndices.clear();
                 wasVocal_ = wasSweeping_ = scorePlaying_ = false;
                 voiceTail_ = 0;
-                std::fill(propagationTail_.begin(), propagationTail_.end(), 0);
+                slots_.fill({});
                 sequencer_.stop();
                 break;
             case Command::Type::SetTuning:
@@ -386,17 +448,15 @@ void AudioEngine::drainCommands() {
                 lab_.clearLoop();
                 break;
             case Command::Type::SetInstrumentAll:
-                for (size_t i = 0; i < voices_.size(); ++i) {
-                    auto t = static_cast<InstrumentType>(cmd.iVal);
-                    voices_[i].setInstrument(t);
-                }
+                std::fill(instruments_.begin(), instruments_.end(), static_cast<InstrumentType>(cmd.iVal));
+                for (auto& v : voices_) v.setInstrument(static_cast<InstrumentType>(cmd.iVal));
                 break;
             case Command::Type::SetInstrumentOne: {
-                int idx = temple_.findPillarIndexById(cmd.iVal);
-                if (idx >= 0 && idx < static_cast<int>(voices_.size())) {
-                    auto t = static_cast<InstrumentType>(static_cast<int>(cmd.fVal));
-                    voices_[idx].setInstrument(t);
-                }
+                const int idx = temple_.findPillarIndexById(cmd.iVal);
+                if (idx < 0) break;
+                instruments_[idx] = static_cast<InstrumentType>(static_cast<int>(cmd.fVal));
+                for (size_t i = 0; i < kVoices; ++i)
+                    if (slots_[i].pillar == idx) voices_[i].setInstrument(instruments_[idx]);
                 break;
             }
             case Command::Type::SetListener:
@@ -460,10 +520,12 @@ void AudioEngine::setTuning(const TuningChoice& choice) {
 
 void AudioEngine::applyTuning(const TuningChoice& choice) {
     const auto& pillars = temple_.pillars();
-    for (size_t i = 0; i < voices_.size(); ++i) {
-        currentPillarFreqs_[i] = choice.frequency(pillars[i].baseHzAt440);
-        voices_[i].setFrequency(currentPillarFreqs_[i]);
-    }
+    sounding_ = choice;
+    for (size_t i = 0; i < pillars.size(); ++i) currentPillarFreqs_[i] = toneOf(pillars[i], -1, choice);
+    for (size_t i = 0; i < kVoices; ++i)
+        if (const auto& slot = slots_[i]; slot.pillar >= 0)
+            voices_[i].setFrequency(toneOf(pillars[slot.pillar], slot.tier, choice),
+                                    currentPillarFreqs_[slot.pillar] * PillarVoice::kHangingHum);
     lab_.configure(lab_.settings()); // The carving reader chooses pillars by pitch
 
     // Drone strings: fifth, two high Sa, low Sa. Without a fifth in the scale the
@@ -567,20 +629,22 @@ void AudioEngine::setAcousticsParams(const AcousticsParams& params) {
     pushCommand(c);
 }
 
-void AudioEngine::strikePillarByIndex(int idx, float velocity, float delaySec) {
+void AudioEngine::strikePillarByIndex(int idx, float velocity, float delaySec, int touch) {
     Command c;
     c.type = Command::Type::StrikeIndex;
     c.iVal = idx;
     c.fVal = velocity;
     c.delaySec = delaySec;
+    c.touch = touch;
     pushCommand(c);
 }
 
-void AudioEngine::playPillar(int idx, float velocity) {
+void AudioEngine::playPillar(int idx, float velocity, int touch) {
     Command c;
     c.type = Command::Type::PlayIndex;
     c.iVal = idx;
     c.fVal = velocity;
+    c.touch = touch;
     pushCommand(c);
 }
 
@@ -601,10 +665,10 @@ void AudioEngine::silenceAll() {
     synthVocalEnabled_.store(false);
     labSettings_.playing = labSettings_.drone = false;
     setLab(labSettings_);
-    waveField_.resize(voices_.size());
+    waveField_.resize(temple_.pillars().size());
     {
         std::lock_guard lock(telemetryMutex_);
-        pendingPulses_.fill(0);
+        publishedPulses_.clear();
         telemetry_.activeWavefronts.clear();
     }
     c.type = Command::Type::SilenceAll;
@@ -653,13 +717,13 @@ void AudioEngine::tick() {
         const Pending due = pending_[i];
         pending_[i] = pending_.back();
         pending_.pop_back();
-        if (due.bloom) voices_[due.pillar].bloom(due.amount);
-        else strikeNow(due.pillar, due.amount);
+        if (!due.bloom) strikeNow(due.pillar, due.amount, due.tier);
+        else if (const int voice = claimVoice(due.pillar, -1, 0.0f); voice >= 0) voices_[voice].bloom(due.amount);
     }
 
     if (sequencer_.isRunning()) {
         sequencer_.update(
-            now(), temple_, [this](int idx, float vel) { strikeNow(idx, vel); },
+            now(), temple_, [this](int idx, float vel) { strikeNow(idx, vel, -1); },
             [this](const Vec3& to) {
                 // Walk to the next pillar in a little over a second and turn to face the way.
                 listenerTarget_.pos = temple_.walkablePosition(to);
@@ -673,9 +737,9 @@ void AudioEngine::tick() {
                                    listener_.pos, labStrikes_);
     for (int i = 0; i < count; ++i) {
         const auto& s = labStrikes_[i];
-        if (s.delaySec * sampleRate_ < kTick) strikeNow(s.pillar, s.velocity);
+        if (s.delaySec * sampleRate_ < kTick) strikeNow(s.pillar, s.velocity, s.tier);
         else if (pending_.size() < kMaxPending)
-            pending_.push_back({frame_ + static_cast<uint64_t>(s.delaySec * sampleRate_), s.pillar, s.velocity, false});
+            pending_.push_back({frame_ + static_cast<uint64_t>(s.delaySec * sampleRate_), s.pillar, s.tier, s.velocity, false});
     }
     bool accent = false;
     if (lab_.clickDue(accent)) {
@@ -703,6 +767,27 @@ void AudioEngine::tick() {
     }
 }
 
+// A sung note sets every pillar at its pitch ringing. In the largest temple that can be
+// hundreds, so the nearest ones answer.
+void AudioEngine::ringAlong(float seconds) {
+    constexpr size_t kAnswers = 32;
+    std::array<std::pair<float, int>, kAnswers> nearest;
+    size_t found = 0;
+    const auto& pillars = temple_.pillars();
+    for (int i : micResult_.excitedPillarIndices) {
+        if (i < 0 || i >= static_cast<int>(pillars.size())) continue;
+        const std::pair<float, int> one{std::hypot(pillars[i].position.x - listener_.pos.x,
+                                                   pillars[i].position.z - listener_.pos.z), i};
+        if (found == kAnswers && one >= nearest[found - 1]) continue;
+        size_t at = found < kAnswers ? found++ : found - 1;
+        for (; at > 0 && one < nearest[at - 1]; --at) nearest[at] = nearest[at - 1];
+        nearest[at] = one;
+    }
+    for (size_t k = 0; k < found; ++k)
+        if (const int voice = claimVoice(nearest[k].second, -1, 0.0f); voice >= 0)
+            voices_[voice].exciteSympathetic(micResult_.pillarExcitationEnergy[nearest[k].second], seconds);
+}
+
 void AudioEngine::renderDrone(float* out, int count) {
     std::array<float, kTick> one;
     std::fill_n(out, count, 0.0f);
@@ -721,7 +806,7 @@ void AudioEngine::renderFramesInternal(const float* micIn, float* stereoOut, uin
     takeLab(); // After the commands: a stop followed by a new setup must play
 
     const auto& pillars = temple_.pillars();
-    const size_t numPillars = voices_.size();
+    const size_t numPillars = pillars.size();
     const bool useSynthVocal = synthVocalEnabled_.load(std::memory_order_relaxed);
     const float synthBaseHz = synthVocalFreqHz_.load(std::memory_order_relaxed);
     const bool synthSweep = synthVocalSweep_.load(std::memory_order_relaxed);
@@ -751,7 +836,7 @@ void AudioEngine::renderFramesInternal(const float* micIn, float* stereoOut, uin
         if (scorePlaying_) {
             while (nextHit_ < score_.hits.size() && score_.hits[nextHit_].frame <= scoreFrame_) {
                 const auto& hit = score_.hits[nextHit_++];
-                strikeNow(hit.index, hit.velocity);
+                strikeNow(hit.index, hit.velocity, hit.tier);
             }
             const uint32_t next = nextHit_ < score_.hits.size() ? std::min(scoreEnd, score_.hits[nextHit_].frame) : scoreEnd;
             n = std::min(n, std::max(1u, next - std::min(next, scoreFrame_)));
@@ -774,41 +859,39 @@ void AudioEngine::renderFramesInternal(const float* micIn, float* stereoOut, uin
                 micResonator_.pushSample(vocal[i], currentPillarFreqs_, micResult_);
                 vocal[i] *= micResonator_.gain();
             }
-            if (resonate && micResult_.voiced)
-                for (int idx : micResult_.excitedPillarIndices)
-                    if (idx >= 0 && idx < static_cast<int>(numPillars))
-                        voices_[idx].exciteSympathetic(micResult_.pillarExcitationEnergy[idx],
-                                                       static_cast<float>(n) / sampleRate_);
+            if (resonate && micResult_.voiced) ringAlong(static_cast<float>(n) / sampleRate_);
         }
 
         // 2. Sum all active 3D pillars into binaural direct + early reflections + reverb send
         TempleAcoustics3D::Bus bus;
         bus.clear();
         const int count = static_cast<int>(n);
-        for (size_t i = 0; i < numPillars; ++i) {
+        for (size_t i = 0; i < kVoices; ++i) {
+            auto& slot = slots_[i];
             const bool active = voices_[i].isActive();
-            if (!active && !propagationTail_[i]) continue;
+            if (slot.pillar < 0 || (!active && !slot.tail)) continue;
             if (active) {
-                if (!propagationTail_[i]) acoustics_.wake(i);
+                if (!slot.tail) acoustics_.wake(i);
                 voices_[i].processBlock(dry.data(), count);
                 if (hallGain_ != 1.0f) for (int k = 0; k < count; ++k) dry[k] *= hallGain_;
-                propagationTail_[i] = acoustics_.tailSamples();
+                slot.tail = acoustics_.tailSamples();
             } else {
                 // A stopped pillar still has sound crossing the hall.
                 dry.fill(0.0f);
-                propagationTail_[i] -= std::min(propagationTail_[i], n);
+                slot.tail -= std::min(slot.tail, n);
             }
-            Vec3 source = pillars[i].position;
-            source.y += std::min(1.6f, pillars[i].heightM * .85f);
+            const auto& p = pillars[slot.pillar];
+            Vec3 source = p.position;
+            source.y += slot.tier < 0 ? std::min(1.6f, p.heightM * .85f) : p.tiers[slot.tier].middle() * p.heightM;
             acoustics_.feedSource(i, dry.data(), count, source, listener_, bus);
         }
         const bool strings = std::any_of(drone_.begin(), drone_.end(), [](const auto& v) { return v.isActive(); });
         if (strings || droneTail_) {
-            if (!droneTail_) acoustics_.wake(numPillars + 1);
+            if (!droneTail_) acoustics_.wake(kVoices + 1);
             renderDrone(dry.data(), count);
             if (!strings) droneTail_ -= std::min(droneTail_, n);
             const auto& home = temple_.defaultListener().pos;
-            acoustics_.feedSource(numPillars + 1, dry.data(), count, {home.x - 1.6f, 1.1f, home.z + .7f}, listener_, bus);
+            acoustics_.feedSource(kVoices + 1, dry.data(), count, {home.x - 1.6f, 1.1f, home.z + .7f}, listener_, bus);
         }
 
         // 3. Inject singer's voice into 3D temple acoustics from listener's chosen location
@@ -822,7 +905,7 @@ void AudioEngine::renderFramesInternal(const float* micIn, float* stereoOut, uin
             // return only the reflections, without a delayed second dry voice.
             TempleAcoustics3D::Bus voice;
             voice.clear();
-            acoustics_.feedSource(numPillars, vocal.data(), count, mouth, listener_, voice, 0.f);
+            acoustics_.feedSource(kVoices, vocal.data(), count, mouth, listener_, voice, 0.f);
             for (uint32_t i = 0; i < n; ++i) {
                 const float own = vocal[i] * (1.0f - voiceWet) * 0.45f;
                 bus.ownL[i] += own + voice.ownL[i] * voiceWet;
@@ -885,9 +968,18 @@ void AudioEngine::renderFramesInternal(const float* micIn, float* stereoOut, uin
         telemetry_.micVoiced = micResult_.voiced;
         telemetry_.sympatheticallyExcitedPillars = micResult_.excitedPillarIndices;
         telemetry_.pillarFreqsHz = currentPillarFreqs_;
-        telemetry_.pillarEnvelopes.resize(numPillars, 0.0f);
-        for (size_t i = 0; i < numPillars; ++i) telemetry_.pillarEnvelopes[i] = voices_[i].envelopeLevel();
-        for (size_t i = 0; i < pendingPulses_.size(); ++i) publishedPulses_[i] += std::exchange(pendingPulses_[i], 0.0f);
+        telemetry_.pillarEnvelopes.assign(numPillars, 0.0f);
+        telemetry_.ringingTiers.clear();
+        for (size_t i = 0; i < kVoices; ++i)
+            if (slots_[i].pillar >= 0) {
+                auto& level = telemetry_.pillarEnvelopes[slots_[i].pillar];
+                level = std::max(level, voices_[i].envelopeLevel());
+                if (slots_[i].tier >= 0 && voices_[i].envelopeLevel() > .002f)
+                    telemetry_.ringingTiers.push_back({slots_[i].pillar, slots_[i].tier, voices_[i].envelopeLevel()});
+            }
+        for (const auto& pulse : pendingPulses_)
+            if (publishedPulses_.size() < kMaxPulses) publishedPulses_.push_back(pulse);
+        pendingPulses_.clear();
         if (publishedLoopVersion_ != lab_.loopVersion()) {
             publishedLoopVersion_ = lab_.loopVersion();
             publishedLoop_.assign(lab_.loopNotes(), lab_.loopNotes() + lab_.loopCount());
@@ -896,7 +988,7 @@ void AudioEngine::renderFramesInternal(const float* micIn, float* stereoOut, uin
         auto& wf = telemetry_.activeWavefronts;
         std::erase_if(wf, [this](const WavefrontEvent& e) { return now() - e.startTimeSec > 3.5; });
         for (size_t i = 0; i < newWaveCount_; ++i) {
-            if (wf.size() >= kMaxPillars) wf.erase(wf.begin());
+            if (wf.size() >= kMaxWavefronts) wf.erase(wf.begin());
             wf.push_back(newWaves_[i]);
         }
         newWaveCount_ = 0;
@@ -908,12 +1000,8 @@ void AudioEngine::updateVisualWaves(float dtSec) {
     std::vector<float> freqs;
     {
         std::lock_guard<std::mutex> lock(telemetryMutex_);
-        for (size_t i = 0; i < publishedPulses_.size(); ++i) {
-            if (publishedPulses_[i] > 0) {
-                waveField_.triggerPulse(static_cast<int>(i), publishedPulses_[i]);
-                publishedPulses_[i] = 0;
-            }
-        }
+        for (const auto& pulse : publishedPulses_) waveField_.triggerPulse(pulse.pillar, pulse.velocity, pulse.height);
+        publishedPulses_.clear();
         envs = telemetry_.pillarEnvelopes;
         freqs = telemetry_.pillarFreqsHz;
     }

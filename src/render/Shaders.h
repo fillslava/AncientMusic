@@ -184,6 +184,14 @@ uniform vec3 uBaseColor;
 uniform float uEnvelope;
 uniform float uSelected;
 uniform int uSite;
+uniform vec3 uPillarOrigin;
+uniform float uHeight;
+uniform int uTierCount;
+uniform vec4 uTiers[12];     // Low, high, half width in metres, sides
+uniform vec4 uTierLight[12]; // Glow of a tier that was struck by itself
+uniform sampler2D uGround;   // Daylight of Lepakshi, see SiteShaders.h
+uniform vec4 uGroundMap;
+uniform float uRoofed;
 float rockHash(vec3 p) {
     vec3 a=fract(p*vec3(.1031,.1030,.0973));
     a+=dot(a,a.yzx+33.33);
@@ -197,6 +205,36 @@ float rockNoise(vec3 p) {
                    mix(rockHash(q+v),rockHash(q+u+v),t.x),t.y),
                mix(mix(rockHash(q+w),rockHash(q+w+u),t.x),
                    mix(rockHash(q+w+v),rockHash(q+1.),t.x),t.y),t.z);
+}
+float limb(vec2 p, vec2 a, vec2 b, float ra, float rb) {
+    vec2 d=b-a;
+    float t=clamp(dot(p-a,d)/dot(d,d),0.,1.);
+    return length(p-a-d*t)-mix(ra,rb,t);
+}
+float blend(float a, float b) {
+    float h=clamp(.5+.5*(b-a)/.07,0.,1.);
+    return mix(b,a,h)-.07*h*(1.-h);
+}
+// Outline of a temple dancer, about two units tall
+float dancer(vec2 p) {
+    float d=limb(p,vec2(-.17,.36),vec2(.21,.39),.085,.085);           // Shoulders
+    d=blend(d,limb(p,vec2(.02,.36),vec2(-.01,.12),.155,.095));        // Chest to waist
+    d=blend(d,limb(p,vec2(-.13,-.03),vec2(.06,-.02),.145,.14));       // Hips
+    d=blend(d,limb(p,vec2(.08,-.08),vec2(.13,-.48),.135,.085));       // Standing leg
+    d=blend(d,limb(p,vec2(.13,-.48),vec2(.07,-.86),.085,.055));
+    d=min(d,limb(p,vec2(.06,-.90),vec2(.20,-.91),.045,.035));
+    d=blend(d,limb(p,vec2(-.14,-.08),vec2(-.38,-.36),.13,.085));      // Bent leg
+    d=blend(d,limb(p,vec2(-.38,-.36),vec2(-.17,-.72),.08,.05));
+    d=min(d,limb(p,vec2(-.17,-.76),vec2(-.30,-.80),.045,.032));
+    d=min(d,limb(p,vec2(.21,.39),vec2(.44,.20),.068,.05));            // Raised arm
+    d=min(d,limb(p,vec2(.44,.20),vec2(.47,.55),.05,.035));
+    d=min(d,length((p-vec2(.46,.62))*vec2(1.3,1.))-.06);
+    d=min(d,limb(p,vec2(-.17,.36),vec2(-.42,.18),.066,.05));          // Hand on the hip
+    d=min(d,limb(p,vec2(-.42,.18),vec2(-.22,.03),.048,.035));
+    d=min(d,limb(p,vec2(.03,.44),vec2(.04,.54),.055,.055));
+    d=min(d,length((p-vec2(.05,.62))*vec2(1.12,1.))-.115);             // Head, crown, earrings
+    d=min(d,limb(p,vec2(.05,.74),vec2(.06,.94),.095,.03));
+    return min(d,min(length(p-vec2(-.09,.58)),length(p-vec2(.19,.59)))-.04);
 }
 uniform float uSympathetic;
 uniform vec3 uPitchColor;
@@ -261,10 +299,66 @@ void main() {
             base=mix(vec3(.81,.758,.668),vec3(.42,.255,.19),.5*polish);
             if(abs(vHeightNorm-.088)<.005 || abs(vHeightNorm-.889)<.005) base=vec3(.71,.43,.14);
         }
+        vec3 light=vec3(.54,.56,.63)+vec3(.64,.565,.44)*daylight;
+        if(uSite==5) {
+            float coarse=.5*rockNoise(vWorldPos*2.1)+.3*rockNoise(vWorldPos*9.)+.2*rockNoise(vWorldPos*41.);
+            base=vec3(.64,.565,.48)*(.55+.85*coarse);
+            veins=0.;
+            vec3 q=vWorldPos-uPillarOrigin;
+            for(int i=0;i<uTierCount;++i) {
+                vec4 t=uTiers[i];
+                if(vHeightNorm<t.x || vHeightNorm>=t.y) continue;
+                bool flatX=abs(N.x)>.985, flatZ=abs(N.z)>.985;
+                float tall=.5*(t.y-t.x)*uHeight, up=(vHeightNorm-.5*(t.x+t.y))*uHeight;
+                float across=flatX?q.z*sign(N.x):q.x*sign(-N.z);
+                float fine=1.-smoothstep(.012,.05,fwidth(up)+fwidth(across));
+                if(fine<=0.) {
+                } else if(t.w!=4.) {
+                    // Eight-sided and fluted blocks carry ribs with hanging garlands.
+                    float turn=atan(q.z,q.x), swag=abs(sin(turn*8.));
+                    float hang=up-(.62*tall-.30*tall*swag);
+                    base*=1.+fine*(.13*cos(turn*64.)*step(hang,-.02)-.30*(1.-smoothstep(.008,.02,abs(hang)))
+                                   +.14*cos(up*95.)*step(.72*tall,abs(up)));
+                } else if(flatX || flatZ) {
+                    float e=min(t.z-abs(across),tall-abs(up));
+                    float carve=-.32*smoothstep(.026,.032,e)*(1.-smoothstep(.048,.054,e));
+                    float size=min(tall-.10,(t.z-.09)*1.75);
+                    if(tall>.25 && size>.1) {
+                        // A dancer in relief under an arch of petals
+                        vec2 u=vec2(across,up)/size;
+                        float arch=length(vec2(u.x*1.02,max(0.,u.y-.36)))-.58;
+                        float inside=1.-smoothstep(-.02,.02,arch);
+                        carve-=.20*inside*smoothstep(-.98,-.94,u.y);
+                        carve+=.16*smoothstep(.0,.03,arch)*(1.-smoothstep(.09,.12,arch))*step(-.9,u.y)
+                              *(.55+.45*cos(26.*atan(u.x,max(.001,u.y-.36))+26.*min(0.,u.y-.36)));
+                        if(rockHash(vec3(i,flatX?3:7,floor(uPillarOrigin.x*3.+uPillarOrigin.z*5.)+sign(N.x+N.z)))>.5) u.x=-u.x;
+                        float d=dancer(u);
+                        vec2 slope=vec2(dancer(u+vec2(.01,0.))-d,dancer(u+vec2(0.,.01))-d)*100.;
+                        float body=1.-smoothstep(-.012,.012,d), round=smoothstep(-.13,0.,d);
+                        carve=mix(carve-.22*(1.-smoothstep(0.,.11,d)),
+                                  .30+.50*round*dot(slope,vec2(-.55,.75))-.18*round
+                                  -.10*step(.55,fract(u.y*13.))*step(abs(u.y+.07),.11),body);
+                    } else if(e>.06) {
+                        // Low blocks: a row of lotus petals
+                        float w=fract(across/.17+.5)-.5, v=(up+tall)/(2.*tall);
+                        float petal=abs(w)-.44*sqrt(max(0.,1.-v*v));
+                        carve+=.16*(1.-smoothstep(-.10,-.02,petal))-.22*(1.-smoothstep(.0,.05,abs(petal)));
+                    }
+                    base*=1.+fine*carve;
+                }
+                base*=mix(.55,1.,smoothstep(0.,.02,min(vHeightNorm-t.x,t.y-vHeightNorm)));
+                break;
+            }
+            vec4 day=texture(uGround,(vWorldPos.xz+N.xz*.3)*uGroundMap.xy+uGroundMap.zw);
+            float direct=texture(uGround,(vWorldPos.xz+vec2(.65,-.95)*vWorldPos.y)*uGroundMap.xy+uGroundMap.zw).r;
+            float open=mix(1.-.35*(1.-day.g),day.g,uRoofed);
+            light=mix(vec3(.62,.54,.44),vec3(.54,.56,.62),day.g)*open*(.80+.2*N.y+.22*max(0.,dot(N,V)))+vec3(.075,.056,.04)
+                 +vec3(.80,.68,.50)*daylight*mix(1.-.3*(1.-direct),direct,uRoofed);
+        }
         if(uSite==4) veins*=.24;
-        stone=base*(vec3(.54,.56,.63)+vec3(.64,.565,.44)*daylight)*(.83+.25*grain+.047*veins);
+        stone=base*light*(.83+.25*grain+.047*veins);
         stone*=mix(.53,1.,smoothstep(0.,.39,vWorldPos.y));
-        stone=mix(stone,vec3(.89,.84,.72),1.-exp(-.005*distance(uCameraPos,vWorldPos)));
+        stone=mix(stone,vec3(.89,.84,.72),1.-exp(-(uSite==5?.004:.005)*distance(uCameraPos,vWorldPos)));
     }
     if(uCameraPos.y>12. && uSite==1)
         stone=mix(stone,uBaseColor*(.46+.47*max(N.y,0.)),.75);
@@ -291,6 +385,13 @@ void main() {
     color += stone * lampLight(vWorldPos, N) * 2.2;
     color *= 1. + heat * (.15 + .85 * uPitchColor);
     color += uPitchColor * heat * (.015 + .46 * pow(grazing, 1.8));
+    // A tier that was struck alone lights up between its two edges.
+    for(int i=0;i<uTierCount;++i)
+        if(uTierLight[i].a>0. && vHeightNorm>=uTiers[i].x && vHeightNorm<uTiers[i].y) {
+            float a=uTierLight[i].a;
+            color=color*(1.+a*(.3+1.1*uTierLight[i].rgb))+uTierLight[i].rgb*a*(.05+.40*pow(grazing,1.6));
+            break;
+        }
     FragColor = vec4(color, 1.0);
 }
 )";

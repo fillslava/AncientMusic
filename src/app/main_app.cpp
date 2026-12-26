@@ -305,6 +305,7 @@ int main(int argc, char** argv) {
             move = f || r;
         }
 
+        TelemetrySnapshot::TierLevel pointed{-1, -1, 0}; // The block under the mouse glows a little
         // Mouse camera orbit, zoom, and 3D pillar/floor picking when ImGui doesn't want mouse
         if (!io.WantCaptureMouse) {
             double mx = 0.0, my = 0.0;
@@ -348,11 +349,29 @@ int main(int argc, char** argv) {
                         ui.statusBanner = "You stand somewhere new. Listen how the hall changes.";
                     }
                 } else {
-                    int picked = renderer.pickPillar(mx, my, winW, winH, engine.temple(), camera);
+                    float height = 0;
+                    const int picked = renderer.pickPillar(mx, my, winW, winH, engine.temple(), camera, &height);
+                    ui.strumPillar = picked;
                     if (picked >= 0) {
+                        const auto& p = engine.temple().pillars()[picked];
                         engine.setSelectedPillarIndex(picked);
-                        engine.playPillar(picked, 0.90f);
+                        // Seen from above there is no height to point at.
+                        ui.strumTier = ui.hand || camera.plan ? -1 : tierAt(p, height);
+                        engine.playPillar(picked, 0.90f, ui.strumTier >= 0 ? ui.strumTier + 1 : ui.hand ? kHands[ui.hand].touch : 0);
                     }
+                }
+            } else if (!ui.hand && !camera.plan) {
+                float height = 0;
+                const int over = renderer.pickPillar(mx, my, winW, winH, engine.temple(), camera, &height);
+                const int tier = over >= 0 ? tierAt(engine.temple().pillars()[over], height) : -1;
+                if (tier >= 0) pointed = {over, tier, .035f};
+                // Slide along a pillar with the button held to run through its blocks.
+                if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) ui.strumPillar = -1;
+                else if (ui.strumPillar >= 0 && tier >= 0 && (over != ui.strumPillar || tier != ui.strumTier)) {
+                    engine.setSelectedPillarIndex(over);
+                    engine.playPillar(over, .78f, tier + 1);
+                    ui.strumPillar = over;
+                    ui.strumTier = tier;
                 }
             }
         }
@@ -362,6 +381,7 @@ int main(int argc, char** argv) {
         // Advance visual vertical wave field
         engine.updateVisualWaves(dt);
         TelemetrySnapshot telemetry = engine.snapshotTelemetry();
+        if (pointed.pillar >= 0) telemetry.ringingTiers.push_back(pointed);
 
         camera.ears = telemetry.listener;
         // Render 3D Temple

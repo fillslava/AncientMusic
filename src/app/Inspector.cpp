@@ -100,6 +100,46 @@ void drawSpectrum(const AudioEngine& engine, const TelemetrySnapshot& telemetry,
     }
 }
 
+// The pillar seen from the side. Every block has the color of its note and can be played.
+void drawBlocks(AudioEngine& engine, const TelemetrySnapshot& telemetry, int pillar, float width, float height, float scale) {
+    const auto& p = engine.temple().pillars()[pillar];
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    auto* draw = ImGui::GetWindowDrawList();
+    ImGui::InvisibleButton("blocks", {width, height});
+    const bool over = ImGui::IsItemHovered();
+    float widest = 1e-3f;
+    for (int i = 0; i < p.tierCount; ++i) widest = std::max(widest, p.tiers[i].width);
+    draw->AddRectFilled(at, {at.x + width, at.y + height}, IM_COL32(24, 19, 17, 255), 6 * scale);
+    const float room = height - 8 * scale, base = at.y + height - 4 * scale - (p.hanging ? 4 * scale : 0);
+    for (int i = 0; i < p.tierCount; ++i) {
+        const auto& t = p.tiers[i];
+        const float hz = engine.tierHz(p, i);
+        const auto c = pitchColor(hz, engine.tuning().saHz());
+        const float half = .5f * (width - 8 * scale) * t.width / widest, mid = at.x + .5f * width;
+        const ImVec2 a{mid - half, base - room * t.high + (p.hanging ? 4 * scale * t.high : 0)};
+        const ImVec2 b{mid + half, base - room * t.low + (p.hanging ? 4 * scale * t.low : 0) - 1};
+        const float y = ImGui::GetIO().MousePos.y;
+        const bool here = over && y >= a.y && y < b.y + 1;
+        float light = here ? .62f : .40f;
+        for (const auto& ring : telemetry.ringingTiers)
+            if (ring.pillar == pillar && ring.tier == i) light = std::max(light, std::min(1.1f, .45f + 4 * ring.level));
+        draw->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32({c.r * light, c.g * light, c.b * light, 1}), 2 * scale);
+        const std::string note = pillarNote(engine, p, i);
+        const auto size = ImGui::CalcTextSize(note.c_str());
+        if (b.y - a.y > size.y * .82f)
+            draw->AddText({mid - .5f * size.x, .5f * (a.y + b.y - size.y)}, IM_COL32(255, 246, 230, 235), note.c_str());
+        if (!here) continue;
+        ImGui::SetTooltip("Block %d   %s   %.1f Hz", i + 1, note.c_str(), hz);
+        // Hold the button and slide to run through the blocks.
+        static int last = -1;
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) last = -1;
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left) && ImGui::IsItemActive() && last != i) {
+            engine.playPillar(pillar, .85f, i + 1);
+            last = i;
+        }
+    }
+}
+
 void drawWave(const AudioEngine& engine, int pillar, float height, float scale) {
     const auto note = pitchColor(engine.pillarHz(engine.temple().pillars()[pillar]), engine.tuning().saHz());
     // Height on the pillar runs upward, time from left to right.
@@ -145,7 +185,7 @@ void drawInspector(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiSt
         ImGui::PushTextWrapPos();
         ImGui::TextDisabled("%s, %s. %.1f Hz, %s.", p.shape.c_str(), p.ringName.c_str(), hz, note.swaraName.c_str());
         ImGui::PopTextWrapPos();
-        if (ImGui::Button("Ring it")) engine.playPillar(sel, .9f);
+        if (ImGui::Button("Ring it")) engine.playPillar(sel, .9f, ui.hand ? kHands[ui.hand].touch : Touch::Whole);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1);
         if (ImGui::BeginCombo("##voice", instrumentDisplayName(p.instrument))) {
@@ -157,11 +197,14 @@ void drawInspector(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiSt
         }
         ImGui::Spacing();
         ImGui::TextDisabled("Sand on a ringing plate");
-        drawPlate(engine, telemetry, ui, std::min(ImGui::GetContentRegionAvail().x, 256 * s));
+        drawPlate(engine, telemetry, ui, std::min(ImGui::GetContentRegionAvail().x, 196 * s));
         ImGui::TextDisabled("Low to high, one color per note");
-        drawSpectrum(engine, telemetry, 74 * s, s);
-        ImGui::TextDisabled("Sound climbing pillar #%d", p.id);
-        drawWave(engine, sel, 92 * s, s);
+        drawSpectrum(engine, telemetry, 58 * s, s);
+        ImGui::TextDisabled(p.hanging ? "Pillar #%d hangs. Click its blocks." : "Pillar #%d, block by block. Click them.", p.id);
+        const float tall = std::max(120 * s, std::min(210 * s, ImGui::GetContentRegionAvail().y));
+        drawBlocks(engine, telemetry, sel, 104 * s, tall, s);
+        ImGui::SameLine();
+        drawWave(engine, sel, tall, s);
     }
     ImGui::End();
 }

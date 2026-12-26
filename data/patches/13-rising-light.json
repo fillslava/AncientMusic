@@ -1,0 +1,16 @@
+{
+  "patch": 1,
+  "name": "Rising Light",
+  "note": "A sheet of light rises through the whole temple and sinks again. All 781 pillars sing from their feet to their crowns.",
+  "temple": "lepakshi",
+  "listener": [0, -8, 90],
+  "tuning": {"scale": "bhupali", "root": "A", "just": true},
+  "instruments": {"all": "modal_bell", "glass_mallet": ["ring 1"], "plucked_string": ["ring 2"], "bansuri_flute": ["ring 3"]},
+  "voice": {"hardness": 0.4, "shimmer": 0.3, "decay_scale": 1.3, "flute_octave_shift": 1},
+  "tempo": {"bpm": 64},
+  "play": true,
+  "seed": 781,
+  "reader": {"mode": "rise", "beats": 32, "there_and_back": true, "snap": 2, "density": 4, "level": 0.34},
+  "drone": {"on": true, "level": 0.3},
+  "room": {"reverb_wet": 0.5, "sympathy": 0.2}
+}

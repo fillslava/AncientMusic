@@ -1,0 +1,18 @@
+{
+  "patch": 1,
+  "name": "The Hanging Pillar",
+  "note": "Pillar 34 of Lepakshi never touches the floor. Its free foot adds a deep hum. In Sound, choose All stand to take the hum away.",
+  "temple": "lepakshi",
+  "listener": [9.2, -9.3, 124],
+  "tuning": {"scale": "as_built"},
+  "voice": {"hardness": 0.55, "shimmer": 0.2, "decay_scale": 1.2},
+  "tempo": {"bpm": 60, "climb_beats": 4},
+  "play": true,
+  "seed": 34,
+  "reader": {"mode": "carving", "pillar": 34, "own_stone": true, "beats": 8, "there_and_back": true, "snap": 0, "level": 0.55},
+  "grid": [
+    {"pillar": 34, "steps": "X..............................."},
+    {"pillar": 34, "steps": "................x...............", "touch": "chord"}
+  ],
+  "room": {"reverb_wet": 0.45, "sympathy": 0.2}
+}

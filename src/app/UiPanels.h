@@ -12,7 +12,12 @@
 
 namespace temple {
 
-enum class PadOrder : int { Song = 0, Pitch = 1, Number = 2 };
+enum class PadOrder : int { Song = 0, Pitch = 1, Number = 2, Blocks = 3 };
+
+// How the player's hand meets a pillar. "Where I point" plays the block under the mouse.
+struct Hand { const char* name; int touch; };
+inline constexpr std::array<Hand, 6> kHands = {{{"Where I point", 1}, {"Whole pillar", Touch::Whole}, {"Floor to top", Touch::Up},
+                                                {"Top to floor", Touch::Down}, {"Up and down", Touch::UpDown}, {"All blocks", Touch::Chord}}};
 
 struct UiState {
     float scale = 1.0f; // Monitor scaling, 1.5 on a 150 % display
@@ -24,6 +29,8 @@ struct UiState {
     PadOrder padOrder = PadOrder::Song;
     int padBank = 0;
     std::array<float, 16> padFlash{};
+    int hand = 0;                       // Index into kHands
+    int strumPillar = -1, strumTier = -1; // Last block touched while the mouse button is down
     int stageTab = -1, mainTab = -1; // Tabs to open on the next frame
 
     int sequenceModeIdx = 0;
@@ -65,7 +72,7 @@ struct UiState {
     std::string liveAction;
 
     std::string takeStatus;
-    std::string statusBanner = "Click a pillar to ring it. Shift-click the floor to walk there.";
+    std::string statusBanner = "Click a pillar low or high to ring that block. Shift-click the floor to walk there.";
 };
 
 // Keep the current setup so that it can be brought back.
@@ -90,6 +97,9 @@ void drawTempleUiPanels(AudioEngine& engine,
 bool sliderRow(const char* label, float* value, float low, float high, const char* format = "%.2f", const char* tip = nullptr);
 void stopEverything(AudioEngine& engine, UiState& ui);
 const char* shortInstrument(InstrumentType type);
-std::string pillarNote(const AudioEngine& engine, const PillarSpec& pillar);
+// Note of a whole pillar, or of one of its blocks
+std::string pillarNote(const AudioEngine& engine, const PillarSpec& pillar, int tier = -1);
+const char* ringTitle(TemplePresetId site, int ring);
+std::string touchName(int touch);
 
 } // namespace temple

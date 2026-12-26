@@ -19,15 +19,27 @@ namespace {
 constexpr int ids[] = {40, 11, 25, 9, 5, 17, 36, 7, 3, 42, 41, 39, 35, 15, 30, 32};
 constexpr char letters[] = "QWERTYUIASDFGHJK";
 
-// The sixteen pillars behind the pads
-std::array<int, 16> padPillars(const AudioEngine& engine, UiState& ui, int& banks) {
+struct Pad { int pillar = -1, touch = Touch::Whole; };
+
+// What the sixteen pads play
+std::array<Pad, 16> padStones(const AudioEngine& engine, UiState& ui, int& banks) {
     const auto& hall = engine.temple();
     const auto& pillars = hall.pillars();
-    std::array<int, 16> pads;
-    pads.fill(-1);
+    std::array<Pad, 16> pads;
     banks = 1;
+    const int hand = kHands[ui.hand].touch;
+    if (ui.padOrder == PadOrder::Blocks) {
+        // The blocks of the selected pillar from the floor up, then ways to run through them
+        const int pillar = std::clamp(engine.selectedPillarIndex(), 0, static_cast<int>(pillars.size()) - 1);
+        const int blocks = pillars[pillar].tierCount;
+        for (int i = 0; i < std::min(blocks, 16); ++i) pads[i] = {pillar, i + 1};
+        int at = blocks <= 8 ? 8 : blocks;
+        for (int touch : {Touch::Whole, Touch::Up, Touch::Down, Touch::Chord, Touch::UpDown})
+            if (at < 16) pads[at++] = {pillar, touch};
+        return pads;
+    }
     if (ui.padOrder == PadOrder::Song && hall.presetId() == TemplePresetId::Belur42) {
-        for (int i = 0; i < 16; ++i) pads[i] = hall.findPillarIndexById(ids[i]);
+        for (int i = 0; i < 16; ++i) pads[i] = {hall.findPillarIndexById(ids[i]), ui.hand ? hand : 0};
         return pads;
     }
     std::vector<int> order(pillars.size());
@@ -44,7 +56,7 @@ std::array<int, 16> padPillars(const AudioEngine& engine, UiState& ui, int& bank
     ui.padBank = std::clamp(ui.padBank, 0, banks - 1);
     for (int i = 0; i < 16; ++i) {
         const size_t k = ui.padBank * 16 + i;
-        if (k < order.size()) pads[i] = order[k];
+        if (k < order.size()) pads[i] = {order[k], ui.hand ? hand : 0};
     }
     return pads;
 }
@@ -70,6 +82,22 @@ void drawGrid(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiState& 
         lab.grid = changed = true;
     }
     ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Stack its blocks")) {
+        // One row per block, struck one after the other from the floor up
+        rememberSetup(engine, ui);
+        const int pillar = engine.selectedPillarIndex();
+        const int blocks = std::min(kGridRows, pillars[pillar].tierCount);
+        lab.rows = {};
+        for (int i = 0; i < blocks; ++i) {
+            auto& r = lab.rows[blocks - 1 - i];
+            r.pillar = pillar;
+            r.touch = i + 1;
+            for (int step = i; step < r.length; step += 8) r.level[step] = i % 2 ? .6f : .85f;
+        }
+        lab.grid = lab.playing = changed = true;
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Fills the rows with the blocks of the selected pillar, floor at the bottom");
     ImGui::SameLine();
     if (ImGui::Button("New rhythm")) {
         rememberSetup(engine, ui);
@@ -98,15 +126,16 @@ void drawGrid(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiState& 
         auto& row = lab.rows[r];
         if (row.pillar < 0 || row.pillar >= static_cast<int>(pillars.size())) continue;
         const auto& p = pillars[row.pillar];
-        const auto color = pitchColor(engine.pillarHz(p), engine.tuning().saHz());
-        const auto text = pitchTextColor(engine.pillarHz(p), engine.tuning().saHz());
+        const int tier = row.touch > 0 && row.touch <= p.tierCount ? row.touch - 1 : -1;
+        const auto color = pitchColor(engine.tierHz(p, tier), engine.tuning().saHz());
+        const auto text = pitchTextColor(engine.tierHz(p, tier), engine.tuning().saHz());
         ImGui::PushID(r);
         char name[48];
-        std::snprintf(name, sizeof(name), "%s  %s", pillarNote(engine, p).c_str(), shortInstrument(p.instrument));
+        std::snprintf(name, sizeof(name), "%s  %s", pillarNote(engine, p, tier).c_str(), shortInstrument(p.instrument));
         ImGui::PushStyleColor(ImGuiCol_Text, row.mute ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) : ImVec4(text.r, text.g, text.b, 1));
         if (ImGui::Button(name, {label, cell})) {
             engine.setSelectedPillarIndex(row.pillar);
-            engine.strikePillarByIndex(row.pillar, .75f);
+            engine.strikePillarByIndex(row.pillar, .75f, 0, row.touch);
         }
         ImGui::PopStyleColor();
         if (ImGui::BeginPopupContextItem("row")) {
@@ -118,12 +147,24 @@ void drawGrid(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiState& 
             changed |= ImGui::SliderInt("Steps", &row.length, 1, kMaxGridSteps);
             ImGui::SetNextItemWidth(150 * s);
             changed |= ImGui::SliderFloat("Luck", &row.chance, 0, 1, "%.2f");
-            if (ImGui::Selectable("Use the selected pillar")) { row.pillar = engine.selectedPillarIndex(); changed = true; }
+            ImGui::SetNextItemWidth(150 * s);
+            if (ImGui::BeginCombo("Strike", touchName(row.touch).c_str())) {
+                for (size_t k = 1; k < kHands.size(); ++k)
+                    if (ImGui::Selectable(kHands[k].name, row.touch == kHands[k].touch)) { row.touch = kHands[k].touch; changed = true; }
+                for (int k = 1; k <= p.tierCount; ++k)
+                    if (ImGui::Selectable((touchName(k) + "   " + pillarNote(engine, p, k - 1)).c_str(), row.touch == k)) { row.touch = k; changed = true; }
+                ImGui::EndCombo();
+            }
+            if (ImGui::Selectable("Use the selected pillar")) {
+                row.pillar = engine.selectedPillarIndex();
+                row.touch = std::min(row.touch, pillars[row.pillar].tierCount);
+                changed = true;
+            }
             if (ImGui::Selectable("Remove row")) { row = {}; changed = true; }
             ImGui::PopStyleVar(2);
             ImGui::EndPopup();
         }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Right-click for mute, length and luck");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Right-click for mute, length, luck and the block it strikes");
         const int playing = telemetry.lab.gridStep >= 0 && lab.grid && row.length > 0
             ? static_cast<int>(telemetry.lab.gridStep % row.length) : -1;
         for (int i = 0; i < std::max(1, row.length) && row.pillar >= 0; ++i) {
@@ -213,8 +254,10 @@ void drawLoop(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiState& 
     const float span = std::max(.01f, std::log2(high / low));
     for (const auto& n : engine.loop()) {
         if (n.beat >= beats || n.pillar < 0 || n.pillar >= static_cast<int>(pillars.size())) continue;
-        const float hz = engine.pillarHz(pillars[n.pillar]);
-        const float x = at.x + size.x * n.beat / beats, y = at.y + 7 * s + (size.y - 14 * s) * (1 - std::log2(hz / low) / span);
+        const auto& p = pillars[n.pillar];
+        const float hz = engine.tierHz(p, n.touch > 0 && n.touch <= p.tierCount ? n.touch - 1 : -1);
+        const float x = at.x + size.x * n.beat / beats;
+        const float y = at.y + 7 * s + (size.y - 14 * s) * std::clamp(1 - std::log2(hz / low) / span, 0.f, 1.f);
         draw->AddCircleFilled({x + 4 * s, y}, (2.f + 3.6f * n.velocity) * s, tint(pitchColor(hz, engine.tuning().saHz()), lab.loopMute ? .4f : 1.f));
     }
     if (view.running) {
@@ -299,11 +342,11 @@ void drawStage(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiState&
     if (pressed(ImGuiKey_Backspace) && telemetry.lab.loopNotes) engine.undoLoopLayer();
 
     int banks = 1;
-    const auto pads = padPillars(engine, ui, banks);
+    const auto pads = padStones(engine, ui, banks);
     auto play = [&](int pad, float velocity) {
-        if (pads[pad] < 0) return;
-        engine.setSelectedPillarIndex(pads[pad]);
-        engine.playPillar(pads[pad], velocity);
+        if (pads[pad].pillar < 0) return;
+        engine.setSelectedPillarIndex(pads[pad].pillar);
+        engine.playPillar(pads[pad].pillar, velocity, pads[pad].touch);
         ui.padFlash[pad] = 1;
     };
     for (int i = 0; i < 16; ++i) {
@@ -343,13 +386,23 @@ void drawStage(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiState&
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Loads the instruments of River of Steps without playing it");
             ImGui::SameLine();
         }
-        static constexpr const char* kOrders[] = {"Song pads", "Low to high", "By number"};
+        static constexpr const char* kOrders[] = {"Song pads", "Low to high", "By number", "One pillar"};
         ImGui::SetNextItemWidth(118 * s);
         if (ImGui::BeginCombo("##order", kOrders[static_cast<int>(ui.padOrder)])) {
-            for (int i = belur ? 0 : 1; i < 3; ++i)
+            for (int i = belur ? 0 : 1; i < 4; ++i)
                 if (ImGui::Selectable(kOrders[i], static_cast<int>(ui.padOrder) == i)) { ui.padOrder = static_cast<PadOrder>(i); ui.padBank = 0; }
             ImGui::EndCombo();
         }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("What the pads play. One pillar puts the blocks of the selected pillar on them, floor first.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(118 * s);
+        if (ImGui::BeginCombo("##hand", kHands[ui.hand].name)) {
+            for (size_t i = 0; i < kHands.size(); ++i)
+                if (ImGui::Selectable(kHands[i].name, ui.hand == static_cast<int>(i))) ui.hand = static_cast<int>(i);
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("How you strike. Where I point: click low or high on a pillar, or hold and slide along it.");
         if (banks > 1) {
             ImGui::SameLine();
             if (ImGui::ArrowButton("back", ImGuiDir_Left)) ui.padBank = (ui.padBank + banks - 1) % banks;
@@ -380,15 +433,21 @@ void drawStage(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiState&
         const float sa = engine.tuning().saHz();
         for (int i = 0; i < 16; ++i) {
             if (i % 8) ImGui::SameLine(0, gap);
-            const int idx = pads[i];
+            const int idx = pads[i].pillar, touch = pads[i].touch;
             if (idx < 0) {
                 ImGui::Dummy({padWidth, padHeight});
                 continue;
             }
             const auto& p = engine.temple().pillars()[idx];
-            const float ring = idx < static_cast<int>(telemetry.pillarEnvelopes.size())
+            const int tier = touch > 0 ? touch - 1 : -1;
+            float ring = idx < static_cast<int>(telemetry.pillarEnvelopes.size())
                 ? std::min(1.f, telemetry.pillarEnvelopes[idx] * 5) : 0;
-            const auto color = pitchColor(engine.pillarHz(p), sa);
+            if (ui.padOrder == PadOrder::Blocks) {
+                ring = 0;
+                for (const auto& t : telemetry.ringingTiers)
+                    if (t.pillar == idx && t.tier == tier) ring = std::min(1.f, t.level * 5);
+            }
+            const auto color = pitchColor(engine.tierHz(p, tier), sa);
             ImGui::PushID(i);
             ImGui::InvisibleButton("pad", {padWidth, padHeight});
             if (ImGui::IsItemActivated()) {
@@ -403,12 +462,14 @@ void drawStage(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiState&
             draw->AddRect(a, b, tint(color, .5f + .5f * ring), 6 * s, 0, 1.2f * s);
             const char letter[] = {letters[i], 0};
             draw->AddText({a.x + 7 * s, a.y + 4 * s}, IM_COL32(255, 250, 240, 255), letter);
-            const std::string note = pillarNote(engine, p);
+            const std::string note = pillarNote(engine, p, tier);
             const auto size = ImGui::CalcTextSize(note.c_str());
             draw->AddText({b.x - size.x - 7 * s, a.y + 4 * s}, IM_COL32(255, 240, 214, 235), note.c_str());
-            const char* voice = shortInstrument(p.instrument);
-            if (ImGui::CalcTextSize(voice).x < padWidth - 10 * s)
-                draw->AddText({a.x + 7 * s, b.y - size.y - 4 * s}, IM_COL32(236, 218, 190, 170), voice);
+            static constexpr const char* kRuns[] = {"Whole", "Up", "Down", "Up, down", "All"};
+            const std::string voice = ui.padOrder != PadOrder::Blocks ? shortInstrument(p.instrument)
+                                    : touch > 0 ? "Block " + std::to_string(touch) : kRuns[-touch];
+            if (ImGui::CalcTextSize(voice.c_str()).x < padWidth - 10 * s)
+                draw->AddText({a.x + 7 * s, b.y - size.y - 4 * s}, IM_COL32(236, 218, 190, 170), voice.c_str());
             // The line reaches the bottom on the written onset. The frame stays lit for
             // 100 ms so the beat shows even at low frame rates.
             if (guide && p.instrument == InstrumentType::BansuriFlute) {
@@ -421,7 +482,7 @@ void drawStage(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiState&
                 }
             }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-                ImGui::SetTooltip("Pillar #%d, %s, %.1f Hz", p.id, instrumentDisplayName(p.instrument), engine.pillarHz(p));
+                ImGui::SetTooltip("Pillar #%d, %s, %.1f Hz", p.id, instrumentDisplayName(p.instrument), engine.tierHz(p, tier));
             ImGui::PopID();
         }
         if (recorder.recording()) {

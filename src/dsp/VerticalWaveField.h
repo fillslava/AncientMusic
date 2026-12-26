@@ -29,6 +29,7 @@ public:
         }
         st.playheadNorm = 0.0f;
         st.playheadActive = true;
+        st.still = 0;
     }
 
     // Advance 1D damped wave equation along each pillar shaft (called at ~60–120 Hz visual/control rate)
@@ -44,6 +45,9 @@ public:
             auto& st = pillars_[p];
             float sig = pillarSignalStrengths[p];
             float hz = (p < pillarFreqsHz.size()) ? pillarFreqsHz[p] : 110.0f;
+            // A silent pillar whose history has run empty has nothing left to compute.
+            if (sig > 1e-4f) st.still = 0;
+            else if (st.still > kWaveHistoryFrames) continue;
 
             // Inject live audio signal strength at base & standing harmonic antinode
             float phaseStep = 6.2831853f * std::clamp(hz / 55.0f, 1.0f, 8.0f) * dtSec;
@@ -78,16 +82,25 @@ public:
             st.uPrev = st.u;
             st.u = uNext;
 
+            float most = 0.0f;
             for (int i = 0; i < kVerticalTiers; ++i) {
                 float a = std::abs(st.u[i]);
                 st.envelope[i] = st.envelope[i] * 0.88f + a * 0.12f;
+                most = std::max({most, a, std::abs(st.uPrev[i]), st.envelope[i]});
             }
+            if (most < 1e-4f) {
+                st.u.fill(0.0f);
+                st.uPrev.fill(0.0f);
+                st.envelope.fill(0.0f);
+                ++st.still;
+            } else st.still = 0;
         }
 
         // Keep separate columns so changing selection never relabels another
         // pillar's history. MCP can also inspect a different ID after a render.
         selected_ = selectedPillarIdx;
         for (size_t p = 0; p < n; ++p) {
+            if (pillars_[p].still > kWaveHistoryFrames) continue;
             size_t base = (p * kWaveHistoryFrames + historyWriteCol_) * kVerticalTiers;
             std::copy_n(pillars_[p].u.data(), kVerticalTiers, history_.data() + base);
         }
@@ -125,6 +138,7 @@ private:
         float phase = 0.0f;
         float playheadNorm = 0.0f;
         bool playheadActive = false;
+        int still = 0; // Steps since the last movement
     };
 
     std::vector<PillarWaveState> pillars_;

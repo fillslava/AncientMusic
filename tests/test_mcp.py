@@ -135,6 +135,39 @@ class ServerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "either patch or name"):
             self.call("render_patch")
 
+    def test_blocks_and_hanging_pillar(self):
+        self.call("set_temple_preset", preset="lepakshi")
+        state = self.call("get_temple_state")
+        self.assertEqual((state["pillar_count"], state["pillars"]), (781, []))
+        self.assertIn("hint", state)
+        zones = {z["zone"]: z for z in state["zones"]}
+        self.assertEqual(sum(z["count"] for z in zones.values()), 781)
+        self.assertEqual(len(self.call("get_temple_state", zone="dance hall")["pillars"]), 70)
+        with self.assertRaisesRegex(ValueError, "No zone"):
+            self.call("get_temple_state", zone="moon")
+        few = self.call("get_temple_state", pillar_ids=[34, 781])["pillars"]
+        self.assertEqual([(p["id"], p.get("hanging", False)) for p in few], [(34, True), (781, False)])
+
+        pillar = self.call("describe_pillar", pillar_id=34)
+        tiers = pillar["tiers"]
+        self.assertTrue(pillar["hanging"] and pillar["hum_hz"] < pillar["freq_hz"] / 6)
+        self.assertEqual([t["tier"] for t in tiers], list(range(1, len(tiers) + 1)))
+        widest, narrowest = max(tiers, key=lambda t: t["width_m"]), min(tiers, key=lambda t: t["width_m"])
+        self.assertLess(widest["freq_hz"], narrowest["freq_hz"])
+        with self.assertRaisesRegex(ValueError, "no such pillar"):
+            self.call("describe_pillar", pillar_id=782)
+
+        def score(name, events):
+            take = self.call("render_score", output_name=name, duration_sec=3, bpm=60, climb_beats=1,
+                             voices={"modal_bell": [34]}, events=events)
+            return Path(take["wav_path"]).read_bytes()
+        self.assertNotEqual(score("whole.wav", [[0, 34, 0.8]]), score("up.wav", [[0, 34, 0.8, "up"]]))
+        self.assertEqual(score("whole.wav", [[0, 34, 0.8]]), score("same.wav", [[0, 34, 0.8, "whole"]]))
+        with self.assertRaises(ValueError):
+            score("bad.wav", [[0, 34, 0.8, 40]])
+        self.call("render_acoustic_map_png", pillar_id=34, output_name="lepakshi.png")
+        self.call("set_temple_preset", preset="belur")
+
     def test_scale_and_strings(self):
         self.call("set_tuning", scale="bhupali", root="D")
         state = self.call("get_temple_state")

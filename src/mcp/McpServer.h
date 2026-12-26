@@ -21,7 +21,8 @@ private:
     nlohmann::json dispatchToolCall(const std::string& name, const nlohmann::json& args);
 
     // Individual MCP tool handlers
-    nlohmann::json toolGetTempleState();
+    nlohmann::json toolGetTempleState(const nlohmann::json& args);
+    nlohmann::json toolDescribePillar(const nlohmann::json& args);
     nlohmann::json toolSetTemplePreset(const nlohmann::json& args);
     nlohmann::json toolSetListenerPosition(const nlohmann::json& args);
     nlohmann::json toolSetTuning(const nlohmann::json& args);

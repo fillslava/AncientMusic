@@ -1,0 +1,19 @@
+{
+  "patch": 1,
+  "name": "Belur Ladders",
+  "note": "The clock hand is back at Belur, but now each pillar it touches runs through its mouldings, up and down again.",
+  "temple": "belur",
+  "listener": [0, 0, 0],
+  "tuning": {"scale": "malkauns", "root": "A", "just": true},
+  "instruments": {"all": "plucked_string", "glass_mallet": ["ring 3"], "modal_bell": ["ring 4"]},
+  "voice": {"hardness": 0.45, "shimmer": 0.2, "decay_scale": 0.9},
+  "tempo": {"bpm": 72, "climb_beats": 1.5},
+  "play": true,
+  "seed": 9,
+  "reader": {"mode": "radar", "beats": 32, "arms": 1, "snap": 1, "density": 1, "touch": "up_down", "level": 0.42},
+  "grid": [
+    {"pillar": 31, "steps": "X...............", "touch": "chord"}
+  ],
+  "drone": {"on": true, "level": 0.3},
+  "room": {"reverb_wet": 0.45, "sympathy": 0.25}
+}

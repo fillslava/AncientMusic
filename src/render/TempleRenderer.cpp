@@ -1,6 +1,7 @@
 #include "render/TempleRenderer.h"
 #include "render/Shaders.h"
 #include "render/Architecture.h"
+#include "core/PillarShape.h"
 #include "render/PitchColor.h"
 #include "render/SiteShaders.h"
 #include "render/gl_loader.h"
@@ -36,6 +37,8 @@ void CameraState::frame(TemplePresetId site, bool map) {
             distance = 45; yaw = .29f; pitch = .52f; tilt = .16f; break;
         case TemplePresetId::Suleymaniye:
             distance = 89; target.y=7; pitch = .83f; tilt = .52f; break;
+        case TemplePresetId::Lepakshi:
+            distance = 104; yaw = 2.55f; pitch = .66f; tilt = .02f; break;
         default:
             distance=32; yaw=.65f; pitch=.48f; break;
     }
@@ -50,6 +53,7 @@ void CameraState::frame(TemplePresetId site, bool map) {
             case TemplePresetId::Stonehenge: distance=47; break;
             case TemplePresetId::ElCastillo: distance=94; target.x=29; break;
             case TemplePresetId::Suleymaniye: distance=91; break;
+            case TemplePresetId::Lepakshi: distance=134; break;
         }
     }
 }
@@ -168,8 +172,14 @@ void TempleRenderer::destroyMeshes() {
         if (m.vao) glx::glDeleteVertexArrays(1, &m.vao);
         m = MeshGpu{};
     };
-    for (auto& m : pillarMeshes_) freeMesh(m);
-    pillarMeshes_.clear();
+    for (auto& look : looks_) {
+        freeMesh(look.fine);
+        freeMesh(look.coarse);
+    }
+    looks_.clear();
+    lookOf_.clear();
+    if (groundTex_) { glDeleteTextures(1, &groundTex_); groundTex_ = 0; }
+    skylight_.clear();
     freeMesh(siteMesh_);
 }
 
@@ -194,63 +204,13 @@ void TempleRenderer::shutdown() {
     if (basicProg_) { glx::glDeleteProgram(basicProg_); basicProg_ = 0; }
 }
 
-TempleRenderer::MeshGpu TempleRenderer::buildPillarMesh(const PillarSpec& spec, TemplePresetId site) {
-    const bool hoysala = site==TemplePresetId::Belur42 || site==TemplePresetId::Halebidu125;
+TempleRenderer::MeshGpu TempleRenderer::buildPillarMesh(const PillarSpec& spec, TemplePresetId site, int steps) {
     const bool sarsen = site==TemplePresetId::Stonehenge;
-    // A profile independent of the 64 audio tiers lets thin fillets cast crisp highlights.
-    struct Course { float h, r; int sides; };
-    std::vector<Course> profile;
     const bool central = spec.ring == 4;
-    int shaft = central ? 0 : (spec.symmetryFold >= 16 ? -16 : spec.symmetryFold);
-    if (hoysala) {
-        if (site==TemplePresetId::Halebidu125 && spec.symmetryFold==16) shaft=8;
-        profile = {{0,1.46f,4},{.028f,1.46f,4},{.035f,1.38f,4},{.045f,1.38f,4},
-            {.051f,1.23f,4},{.066f,1.31f,4},{.074f,1.31f,4},{.083f,1.14f,4},
-            {.095f,1.14f,4},{.106f,1.04f,4},{.22f,1.04f,4},{.228f,1.14f,4},
-            {.239f,1.14f,4},{.25f,1.24f,8},{.26f,1.24f,8},{.269f,1.15f,8},
-            {.279f,1.2f,8},{.289f,1.2f,8},{.30f,1.03f,0},{.305f,1.03f,0},
-            {.31f,1.14f,0},{.323f,1.16f,0},{.332f,1.09f,0},{.341f,.99f,0},
-            {.347f,1.07f,0},{.356f,1.07f,0},{.362f,.96f,shaft}};
-        auto fillets = [&](float h, int n, float r) {
-            for (int j=0; j<n; ++j, h+=.013f) {
-                profile.push_back({h,r,0});
-                profile.push_back({h+.003f,r+.105f,0});
-                profile.push_back({h+.009f,r+.105f,0});
-                profile.push_back({h+.012f,r,0});
-            }
-        };
-        // Turned mirror bands, recessed neck, bell capital, petal corbel and square abacus.
-        for(int i=1;i<=12;++i) {
-            float u = i/12.f;
-            profile.push_back({.362f+.175f*u, .96f-.15f*u-.04f*std::sin(kPi*u),shaft});
-        }
-        fillets(.541f,3,.85f);
-        profile.insert(profile.end(), {{.586f,.84f,shaft},{.652f,.79f,shaft},{.659f,.87f,0}});
-        fillets(.665f,central ? 6 : 4,.86f);
-        profile.insert(profile.end(), {{.748f,.82f,0},{.764f,.76f,0},{.783f,.76f,0},
-            {.791f,.83f,0},{.798f,.98f,0},{.808f,1.13f,0},{.823f,1.26f,0},
-            {.837f,1.31f,0},{.851f,1.31f,0},{.857f,1.18f,0},{.862f,1.33f,0},
-            {.874f,1.33f,0},{.88f,1.13f,0},{.892f,1.12f,-16},{.927f,1.51f,-16},
-            {.936f,1.54f,8},{.942f,1.54f,8},{.95f,1.36f,4},{.972f,1.64f,4},
-            {.986f,1.64f,4},{.99f,1.74f,4},{1.f,1.74f,4},{1.f,0.f,4}});
-    } else if (sarsen) {
-        profile={{0,1.03f,4},{.09f,1.04f,4},{.36f,1,4},{.66f,1.01f,4},
-                 {.88f,.95f,4},{.976f,.96f,4},{1,.82f,4},{1,0,4}};
-    } else if (site==TemplePresetId::ElCastillo) {
-        profile={{0,1.55f,4},{.16f,1.55f,4},{.17f,1.35f,4},{.29f,1.35f,4},
-            {.31f,1.07f,4},{.76f,.91f,4},{.78f,1.18f,4},{.85f,1.18f,4},
-            {.86f,1.28f,4},{.99f,1.28f,4},{1,1.22f,4},{1,0,4}};
-    } else {
-        const int shape = central ? 8 : spec.id==17 ? 4 : 0;
-        profile={{0,1.31f,4},{.035f,1.31f,4},{.04f,1.19f,4},{.055f,1.19f,4},
-            {.071f,1.05f,shape},{.085f,1.12f,shape},{.096f,1,shape},{.878f,.91f,shape},
-            {.886f,1,shape},{.895f,.98f,shape},{.912f,.98f,-16},{.967f,1.27f,-16},
-            {.976f,1.32f,4},{1,1.32f,4},{1,0,4}};
-    }
+    const auto profile = pillarOutline(spec, site);
     struct Vert { float px, py, pz, nx, ny, nz, hNorm; };
     std::vector<Vert> verts;
     std::vector<unsigned int> indices;
-    const int steps = site==TemplePresetId::Belur42 ? 128 : sarsen ? 32 : 64;
     float orientation = 0;
     if (sarsen) orientation = central ? kPi+((spec.id-31)/2-2)*.34f*kPi
                                       : std::atan2(spec.position.z,spec.position.x);
@@ -349,11 +309,22 @@ TempleRenderer::MeshGpu TempleRenderer::buildVerticalRibbonMesh() {
 void TempleRenderer::rebuildForTemple(const TempleModel& temple) {
     destroyMeshes();
     const auto& pillars = temple.pillars();
-    pillarMeshes_.reserve(pillars.size());
+    const auto preset = temple.presetId();
+    const int steps = preset == TemplePresetId::Belur42 ? 128 : preset == TemplePresetId::Stonehenge ? 32 : 64;
+    const bool large = pillars.size() > 200;
+    std::vector<const PillarSpec*> models;
     for (const auto& p : pillars) {
-        pillarMeshes_.push_back(buildPillarMesh(p, temple.presetId()));
+        const auto same = std::find_if(models.begin(), models.end(), [&](const PillarSpec* m) {
+            return preset != TemplePresetId::Stonehenge && !(preset == TemplePresetId::Suleymaniye && (p.id == 17 || m->id == 17)) &&
+                   m->shape == p.shape && m->symmetryFold == p.symmetryFold && (m->ring == 4) == (p.ring == 4) &&
+                   m->baseRadiusM == p.baseRadiusM && m->heightM == p.heightM; });
+        lookOf_.push_back(static_cast<int>(same - models.begin()));
+        if (same != models.end()) continue;
+        models.push_back(&p);
+        looks_.push_back({buildPillarMesh(p, preset, steps), large ? buildPillarMesh(p, preset, 8) : MeshGpu{}});
     }
     auto site = buildArchitecture(temple);
+    if (!site.roofs.empty()) bakeDaylight(temple, site);
     cutawayCount_ = site.cutawayCount;
     if (site.vertices.empty()) return;
     siteMesh_.vertexCount = static_cast<int>(site.vertices.size());
@@ -367,6 +338,102 @@ void TempleRenderer::rebuildForTemple(const TempleModel& temple) {
     glx::glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(SiteVertex),reinterpret_cast<void*>(offsetof(SiteVertex,normal)));
     glx::glVertexAttribPointer(2,1,GL_FLOAT,GL_FALSE,sizeof(SiteVertex),reinterpret_cast<void*>(offsetof(SiteVertex,material)));
     glx::glBindVertexArray(0);
+}
+
+// Lepakshi has too many pillars to look for shadows in every pixel. Work out once where
+// the sun gets past roofs and walls, how much sky each spot sees, and the pillar shadows.
+void TempleRenderer::bakeDaylight(const TempleModel& temple, const Architecture& site) {
+    constexpr int kCells = 1024;
+    const float half = .5f * std::max(temple.room().lengthM, temple.room().widthM) + 2.f, cell = 2 * half / kCells;
+    groundMap_ = {.5f / half, .5f / half, .5f, .5f};
+    auto at = [&](int i) { return (i + .5f) * cell - half; };
+    auto index = [&](float x) { return std::clamp(static_cast<int>((x + half) / cell), 0, kCells - 1); };
+    std::vector<unsigned char> image(static_cast<size_t>(kCells) * kCells * 4, 255);
+    auto darken = [&](int x, int z, int channel, float v) {
+        auto& texel = image[(static_cast<size_t>(z) * kCells + x) * 4 + channel];
+        texel = std::min(texel, static_cast<unsigned char>(std::clamp(v, 0.f, 1.f) * 255));
+    };
+    // Sunlight falls along (.65, -1, -.95).
+    for (const auto& r : site.roofs)
+        for (int z = index(r.z0 - .95f * r.height); z <= index(r.z1 - .95f * r.height); ++z)
+            for (int x = index(r.x0 + .65f * r.height); x <= index(r.x1 + .65f * r.height); ++x) darken(x, z, 0, 0);
+    for (const auto& s : temple.solids())
+        for (int z = index(s.z0 - .95f * s.height); z <= index(s.z1); ++z)
+            for (int x = index(s.x0); x <= index(s.x1 + .65f * s.height); ++x) {
+                // Follow the ray up and see whether it meets the block.
+                float from = 0, to = s.height;
+                from = std::max({from, (at(x) - s.x1) / .65f, (s.z0 - at(z)) / .95f});
+                to = std::min({to, (at(x) - s.x0) / .65f, (s.z1 - at(z)) / .95f});
+                if (from < to) darken(x, z, 0, 0);
+            }
+    for (const auto& p : temple.pillars()) {
+        const float r = p.baseRadiusM;
+        const glm::vec2 foot(p.position.x, p.position.z), shaft = glm::vec2(.65f, -.95f) * p.heightM;
+        for (int z = index(foot.y + shaft.y - 3 * r); z <= index(foot.y + 3 * r); ++z)
+            for (int x = index(foot.x - 3 * r); x <= index(foot.x + shaft.x + 3 * r); ++x) {
+                const glm::vec2 d = glm::vec2(at(x), at(z)) - foot;
+                const float t = std::clamp(glm::dot(d, shaft) / glm::dot(shaft, shaft), 0.f, 1.f);
+                const float away = glm::length(d - t * shaft) / r;
+                darken(x, z, 2, glm::smoothstep(.8f, 1.2f + .9f * t, away));
+                darken(x, z, 3, .5f + .5f * glm::smoothstep(.85f, 2.4f, glm::length(d) / r));
+            }
+    }
+    // Skylight fades with the way from the nearest open spot, around walls and shrines.
+    constexpr int kCoarse = 256;
+    const float step = 2 * half / kCoarse;
+    std::vector<float> way(kCoarse * kCoarse, 1e9f);
+    std::vector<char> blocked(way.size(), 0);
+    std::vector<int> open;
+    for (int z = 0; z < kCoarse; ++z)
+        for (int x = 0; x < kCoarse; ++x) {
+            const float px = (x + .5f) * step - half, pz = (z + .5f) * step - half;
+            const int i = z * kCoarse + x;
+            for (const auto& s : temple.solids())
+                blocked[i] |= s.kind != Solid::Kind::Sculpture && px > s.x0 - .2f && px < s.x1 + .2f && pz > s.z0 - .2f && pz < s.z1 + .2f;
+            const bool roofed = std::any_of(site.roofs.begin(), site.roofs.end(), [&](const auto& r) {
+                return px > r.x0 && px < r.x1 && pz > r.z0 && pz < r.z1; });
+            if (!roofed && !blocked[i] && std::abs(px) < .5f * temple.room().lengthM && std::abs(pz) < .5f * temple.room().widthM) {
+                way[i] = 0;
+                open.push_back(i);
+            }
+        }
+    for (size_t k = 0; k < open.size(); ++k) {
+        const int i = open[k], x = i % kCoarse, z = i / kCoarse;
+        for (int dz = -1; dz <= 1; ++dz)
+            for (int dx = -1; dx <= 1; ++dx) {
+                const int nx = x + dx, nz = z + dz, n = nz * kCoarse + nx;
+                if (nx < 0 || nz < 0 || nx >= kCoarse || nz >= kCoarse || blocked[n]) continue;
+                const float far = way[i] + step * std::hypot(static_cast<float>(dx), static_cast<float>(dz));
+                if (far < way[n] - 1e-3f) { way[n] = far; open.push_back(n); }
+            }
+    }
+    auto sky = [&](int x, int z) {
+        const int i = std::clamp(z, 0, kCoarse - 1) * kCoarse + std::clamp(x, 0, kCoarse - 1);
+        return way[i] > 1e8f ? .34f : .34f + .66f * std::exp(-way[i] / 7.f);
+    };
+    for (int z = 0; z < kCells; ++z)
+        for (int x = 0; x < kCells; ++x) {
+            const float gx = (x + .5f) * kCoarse / kCells - .5f, gz = (z + .5f) * kCoarse / kCells - .5f;
+            const int ix = static_cast<int>(std::floor(gx)), iz = static_cast<int>(std::floor(gz));
+            const float fx = gx - ix, fz = gz - iz;
+            darken(x, z, 1, glm::mix(glm::mix(sky(ix, iz), sky(ix + 1, iz), fx), glm::mix(sky(ix, iz + 1), sky(ix + 1, iz + 1), fx), fz));
+        }
+    skylight_.resize(way.size());
+    for (int i = 0; i < kCoarse * kCoarse; ++i) skylight_[i] = sky(i % kCoarse, i / kCoarse);
+    glGenTextures(1, &groundTex_);
+    glBindTexture(GL_TEXTURE_2D, groundTex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kCells, kCells, 0, GL_RGBA, GL_UNSIGNED_BYTE, image.data());
+    for (GLenum side : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, side, GL_CLAMP_TO_EDGE);
+    for (GLenum filter : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, filter, GL_LINEAR);
+}
+
+void TempleRenderer::setDaylight(unsigned int program, const char* image, const char* map, const char* roofed, bool roof) const {
+    glx::glUniform1i(glx::glGetUniformLocation(program, image), 1);
+    glx::glUniform4fv(glx::glGetUniformLocation(program, map), 1, glm::value_ptr(groundMap_));
+    glx::glUniform1f(glx::glGetUniformLocation(program, roofed), roof ? 1.f : 0.f);
+    glx::glActiveTexture(GL_TEXTURE0 + 1);
+    glBindTexture(GL_TEXTURE_2D, groundTex_ ? groundTex_ : waveTex_);
+    glx::glActiveTexture(GL_TEXTURE0);
 }
 
 void TempleRenderer::freeTargets() {
@@ -526,9 +593,12 @@ void TempleRenderer::addPlayheads(const TempleModel& temple, const TelemetrySnap
         }
     } else if (lab.reader == ReaderMode::Ripple) {
         const float r = view.phase * view.reach;
-        lightRing(center, r, .35f, bright);
-        for (int i = 0; i < 96; ++i) {
-            auto at = [&](int k) { const float a = 2.f * kPi * k / 96; return center + glm::vec3(std::cos(a), 0, std::sin(a)) * r; };
+        auto at = [&](int k, float wider = 0.f) {
+            const float a = 2.f * kPi * k / 120;
+            return center + glm::vec3(std::cos(a), 0, std::sin(a)) * std::max(0.f, r * rippleEdge(lab.rippleShape, a) + wider);
+        };
+        for (int i = 0; i < 120; ++i) {
+            for (float side : {.35f, -.35f}) lightQuad(at(i), at(i + 1), at(i + 1, side), at(i, side), bright, faint);
             lightQuad(at(i), at(i + 1), at(i + 1) + .45f * up, at(i) + .45f * up, glm::vec4(warm, .34f), faint);
         }
     } else if (lab.reader == ReaderMode::Sweep) {
@@ -542,6 +612,20 @@ void TempleRenderer::addPlayheads(const TempleModel& temple, const TelemetrySnap
         lightQuad(l, r, r + up, l + up, bright, faint);
         const glm::vec3 trail = along * (lab.reverse ? 2.2f : -2.2f);
         lightQuad(l, r, r + trail, l + trail, glm::vec4(warm, .20f), faint);
+    } else if (lab.reader == ReaderMode::Rise) {
+        // A ring of light around every pillar at the height of the sheet
+        const float y = view.phase * view.reach;
+        for (const auto& p : temple.pillars()) {
+            if (!(lab.rings >> std::clamp(p.ring - 1, 0, 3) & 1) || y > p.position.y + p.heightM) continue;
+            const float r = p.baseRadiusM * 1.45f;
+            const glm::vec3 c(p.position.x, y, p.position.z);
+            const glm::vec3 corner[] = {{-r, 0, -r}, {r, 0, -r}, {r, 0, r}, {-r, 0, r}};
+            for (int i = 0; i < 4; ++i) {
+                const glm::vec3 a = c + corner[i], b = c + corner[(i + 1) % 4];
+                lightQuad(a, b, c + corner[(i + 1) % 4] * 1.9f, c + corner[i] * 1.9f, glm::vec4(warm, .75f), faint);
+                lightQuad(a, b, b - glm::vec3(0, .35f, 0), a - glm::vec3(0, .35f, 0), glm::vec4(warm, .35f), faint);
+            }
+        }
     } else if (lab.reader == ReaderMode::Carving && view.carvedPillar < static_cast<int>(temple.pillars().size())) {
         const auto& p = temple.pillars()[view.carvedPillar];
         const glm::vec3 foot(p.position.x, 0, p.position.z);
@@ -549,7 +633,8 @@ void TempleRenderer::addPlayheads(const TempleModel& temple, const TelemetrySnap
         lightRing(foot + glm::vec3(0, p.heightM * view.phase, 0), reach, .22f, glm::vec4(warm, .95f));
         for (int i = 0; i < view.carvedCount; ++i) {
             const auto& note = view.carved[i];
-            const float hz = note.pillar < static_cast<int>(telemetry.pillarFreqsHz.size()) ? telemetry.pillarFreqsHz[note.pillar] : saHz;
+            float hz = note.pillar < static_cast<int>(telemetry.pillarFreqsHz.size()) ? telemetry.pillarFreqsHz[note.pillar] : saHz;
+            if (note.tier >= 0) hz *= p.tiers[note.tier].ratio;
             const float near = std::abs(note.height - view.phase);
             const glm::vec4 c(pitchColor(hz, saHz), .16f + .8f * std::exp(-near * 40.f));
             lightRing(foot + glm::vec3(0, p.heightM * note.height, 0), reach, .05f, c);
@@ -625,7 +710,15 @@ void TempleRenderer::render(int fbWidth,
 
     // Belur is lit by small openings, so the eye opens up there.
     exposure_ = temple.presetId() == TemplePresetId::Belur42 ? 1.22f
-              : temple.presetId() == TemplePresetId::Halebidu125 ? 1.14f : 1.0f;
+              : temple.presetId() == TemplePresetId::Halebidu125 ? 1.14f
+              : 1.0f;
+    if (!skylight_.empty() && camera.walking) {
+        // Deep inside the halls the eye opens, out in the court it narrows.
+        const int n = static_cast<int>(std::lround(std::sqrt(static_cast<float>(skylight_.size()))));
+        auto cell = [&](float v, float scale, float offset) { return std::clamp(static_cast<int>((v * scale + offset) * n), 0, n - 1); };
+        const float light = skylight_[cell(camPos.z, groundMap_.y, groundMap_.w) * n + cell(camPos.x, groundMap_.x, groundMap_.z)];
+        exposure_ = 1.75f - .65f * light;
+    }
 
     // The sixteen loudest pillars become light sources.
     std::vector<std::pair<float, int>> loud;
@@ -679,20 +772,23 @@ void TempleRenderer::render(int fbWidth,
         glx::glUniformMatrix4fv(glx::glGetUniformLocation(siteProg_,"vp"),1,GL_FALSE,glm::value_ptr(vp));
         glx::glUniform3f(glx::glGetUniformLocation(siteProg_,"eye"),camPos.x,camPos.y,camPos.z);
         glx::glUniform1i(glx::glGetUniformLocation(siteProg_,"site"),static_cast<int>(temple.presetId()));
-        const int extras=std::min(int(kMaxPillars-numPillars),int(temple.bluestones().size()));
-        glx::glUniform1i(glx::glGetUniformLocation(siteProg_,"count"),static_cast<int>(numPillars)+extras);
+        constexpr size_t kPosts=128;
+        const size_t shading=groundTex_ ? 0 : std::min(numPillars,kPosts);
+        const int extras=std::min(int(kPosts-shading),int(temple.bluestones().size()));
+        glx::glUniform1i(glx::glGetUniformLocation(siteProg_,"count"),static_cast<int>(shading)+extras);
         GLint base=glx::glGetUniformLocation(siteProg_,"posts[0]");
-        for (size_t i=0;i<numPillars;++i) {
+        for (size_t i=0;i<shading;++i) {
             const auto& p=temple.pillars()[i];
             glx::glUniform4f(base+static_cast<GLint>(i),p.position.x,p.position.z,p.baseRadiusM,p.heightM);
         }
         for (int j=0;j<extras;++j) {
             const auto& s=temple.bluestones()[j];
-            glx::glUniform4f(base+static_cast<GLint>(numPillars)+j,s.position.x,s.position.z,.4f,s.height);
+            glx::glUniform4f(base+static_cast<GLint>(shading)+j,s.position.x,s.position.z,.4f,s.height);
         }
         setLamps(siteProg_);
         glx::glBindVertexArray(siteMesh_.vao);
         bool showRoof = camera.walking || (temple.presetId()==TemplePresetId::Stonehenge && camera.pitch<1.38f);
+        setDaylight(siteProg_,"ground","groundMap","roofed",showRoof);
         glDrawArrays(GL_TRIANGLES,0,showRoof ? siteMesh_.vertexCount : cutawayCount_);
         glx::glUseProgram(basicProg_);
     }
@@ -728,11 +824,54 @@ void TempleRenderer::render(int fbWidth,
     GLint locSel = glx::glGetUniformLocation(pillarProg_, "uSelected");
     GLint locSymp = glx::glGetUniformLocation(pillarProg_, "uSympathetic");
 
+    setDaylight(pillarProg_, "uGround", "uGroundMap", "uRoofed", camera.walking);
+    const GLint locHeight = glx::glGetUniformLocation(pillarProg_, "uHeight");
+    const GLint locTierCount = glx::glGetUniformLocation(pillarProg_, "uTierCount");
+    const GLint locTiers = glx::glGetUniformLocation(pillarProg_, "uTiers[0]");
+    const GLint locTierLight = glx::glGetUniformLocation(pillarProg_, "uTierLight[0]");
+
     const auto& pillars = temple.pillars();
-    for (size_t i = 0; i < pillarMeshes_.size() && i < pillars.size(); ++i) {
+    std::vector<char> answers(pillars.size(), 0), alone(pillars.size(), 0), calm(pillars.size(), 0);
+    for (int i : telemetry.sympatheticallyExcitedPillars)
+        if (i >= 0 && i < static_cast<int>(pillars.size())) answers[i] = 1;
+    for (const auto& t : telemetry.ringingTiers)
+        if (t.pillar < static_cast<int>(pillars.size())) {
+            alone[t.pillar] = 1;
+            calm[t.pillar] |= t.level > .04f;
+        }
+    const glm::mat4 rows = glm::transpose(vp);
+    const glm::vec4 sides[] = {rows[3] + rows[0], rows[3] - rows[0], rows[3] + rows[1], rows[3] - rows[1], rows[3] + rows[2]};
+    int shownLook = -1;
+    bool tierLit = true; // The uniforms start with whatever the last frame left
+    for (size_t i = 0; i < lookOf_.size() && i < pillars.size(); ++i) {
         const auto& p = pillars[i];
+        const glm::vec3 middle(p.position.x, p.position.y + .5f * p.heightM, p.position.z);
+        const float size = .5f * p.heightM + 2.f * p.baseRadiusM;
+        if (std::any_of(std::begin(sides), std::end(sides), [&](const glm::vec4& s) {
+                return glm::dot(s, glm::vec4(middle, 1)) < -size * glm::length(glm::vec3(s)); })) continue;
         glx::glUniform3f(locOrigin, p.position.x, p.position.y, p.position.z);
         glx::glUniform1i(locIdx, static_cast<int>(i));
+        if (lookOf_[i] != shownLook) {
+            shownLook = lookOf_[i];
+            std::array<glm::vec4, kMaxTiers> tiers{};
+            const auto outline = pillarOutline(p, temple.presetId());
+            for (int t = 0; t < p.tierCount; ++t) {
+                const auto course = std::find_if(outline.begin(), outline.end(), [&](const Course& c) { return c.h > p.tiers[t].middle(); });
+                tiers[t] = {p.tiers[t].low, p.tiers[t].high, p.tiers[t].width, course == outline.end() ? 0 : course->sides};
+            }
+            glx::glUniform4fv(locTiers, kMaxTiers, glm::value_ptr(tiers[0]));
+            glx::glUniform1i(locTierCount, p.tierCount);
+            glx::glUniform1f(locHeight, p.heightM);
+        }
+        if (alone[i] || tierLit) {
+            std::array<glm::vec4, kMaxTiers> glow{};
+            for (const auto& t : telemetry.ringingTiers)
+                if (t.pillar == static_cast<int>(i))
+                    glow[t.tier] = {pitchColor(telemetry.pillarFreqsHz[i] * p.tiers[t.tier].ratio, saHz),
+                                    std::max(glow[t.tier].a, std::min(1.f, t.level * 4.f))};
+            glx::glUniform4fv(locTierLight, kMaxTiers, glm::value_ptr(glow[0]));
+            tierLit = alone[i];
+        }
 
         // Subtle stone color coding by architectural ring (central dome pillars warmer carved soapstone)
         if (p.ring == 4)      glx::glUniform3f(locBaseCol, 0.54f, 0.46f, 0.36f);
@@ -740,19 +879,19 @@ void TempleRenderer::render(int fbWidth,
         else if (p.ring == 2) glx::glUniform3f(locBaseCol, 0.40f, 0.39f, 0.37f);
         else                  glx::glUniform3f(locBaseCol, 0.35f, 0.35f, 0.36f);
 
+        // The tiers glow by themselves. Then the rest of the pillar stays calmer.
         float env = (i < telemetry.pillarEnvelopes.size()) ? telemetry.pillarEnvelopes[i] : 0.0f;
-        bool isSymp = std::find(telemetry.sympatheticallyExcitedPillars.begin(),
-                                telemetry.sympatheticallyExcitedPillars.end(),
-                                static_cast<int>(i)) != telemetry.sympatheticallyExcitedPillars.end();
-
+        if (calm[i]) env *= .25f;
         glx::glUniform1f(locEnv, std::clamp(env * 3.5f, 0.0f, 1.0f));
         glx::glUniform1f(locSel, (static_cast<int>(i) == selectedPillarIdx) ? 1.0f : 0.0f);
-        glx::glUniform1f(locSymp, isSymp ? 1.0f : 0.0f);
+        glx::glUniform1f(locSymp, answers[i] ? 1.0f : 0.0f);
         const glm::vec3 tint = pitchColor(i < telemetry.pillarFreqsHz.size() ? telemetry.pillarFreqsHz[i] : saHz, saHz);
         glx::glUniform3f(locPitch, tint.r, tint.g, tint.b);
 
-        glx::glBindVertexArray(pillarMeshes_[i].vao);
-        glDrawElements(GL_TRIANGLES, pillarMeshes_[i].indexCount, GL_UNSIGNED_INT, nullptr);
+        const auto& look = looks_[lookOf_[i]];
+        const auto& mesh = look.coarse.vao && glm::length(middle - camPos) > 30.f ? look.coarse : look.fine;
+        glx::glBindVertexArray(mesh.vao);
+        glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, nullptr);
     }
 
     // 5. Render 3D Vertical Sound-Wave Signal-Strength Ribbon alongside the selected pillar
@@ -820,7 +959,7 @@ void TempleRenderer::render(int fbWidth,
 }
 
 int TempleRenderer::pickPillar(double mouseX, double mouseY, int winW, int winH,
-                               const TempleModel& temple, const CameraState& camera) const {
+                               const TempleModel& temple, const CameraState& camera, float* height) const {
     if (winW <= 0 || winH <= 0) return -1;
     float nx = (2.0f * static_cast<float>(mouseX) / static_cast<float>(winW)) - 1.0f;
     float ny = 1.0f - (2.0f * static_cast<float>(mouseY) / static_cast<float>(winH));
@@ -835,7 +974,7 @@ int TempleRenderer::pickPillar(double mouseX, double mouseY, int winW, int winH,
     glm::vec3 rd = glm::normalize(glm::vec3(farPt - nearPt));
 
     int bestIdx = -1;
-    float bestT = 1e9f;
+    float bestT = 1e9f, bestHeight = 0.f;
     const auto& pillars = temple.pillars();
     for (size_t i = 0; i < pillars.size(); ++i) {
         // Ray vs vertical cylinder test
@@ -847,6 +986,7 @@ int TempleRenderer::pickPillar(double mouseX, double mouseY, int winW, int winH,
             float radius=pillars[i].baseRadiusM*1.72f;
             if (t>0 && t<bestT && glm::length(oc+d*t)<radius) {
                 bestT=t;
+                bestHeight=1.f;
                 bestIdx=static_cast<int>(i);
             }
         }
@@ -861,10 +1001,23 @@ int TempleRenderer::pickPillar(double mouseX, double mouseY, int winW, int winH,
             float hitY = ro.y + t * rd.y;
             if (hitY >= 0.0f && hitY <= pillars[i].heightM) {
                 bestT = t;
+                bestHeight = hitY / pillars[i].heightM;
                 bestIdx = static_cast<int>(i);
             }
         }
     }
+    // A wall in front hides the pillars behind it.
+    for (const auto& s : temple.solids()) {
+        float from = 0.f, to = bestT;
+        const float low[] = {s.x0, 0.f, s.z0}, high[] = {s.x1, s.height, s.z1};
+        for (int k = 0; k < 3; ++k) {
+            const float a = (low[k] - ro[k]) / rd[k], b = (high[k] - ro[k]) / rd[k];
+            from = std::max(from, std::min(a, b));
+            to = std::min(to, std::max(a, b));
+        }
+        if (s.kind != Solid::Kind::Sculpture && from > 0.f && from < to) return -1;
+    }
+    if (height) *height = bestHeight;
     return bestIdx;
 }
 

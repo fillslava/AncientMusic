@@ -1,0 +1,20 @@
+{
+  "patch": 1,
+  "name": "Lotus Star",
+  "note": "A star opens from the dance floor. Each pillar it meets strikes all its blocks at once.",
+  "temple": "lepakshi",
+  "listener": [0, -8, -90],
+  "tuning": {"scale": "yaman", "root": "D", "just": true},
+  "instruments": {"all": "modal_bell", "glass_mallet": ["ring 3"]},
+  "voice": {"hardness": 0.5, "shimmer": 0.25, "decay_scale": 0.9},
+  "tempo": {"bpm": 76},
+  "play": true,
+  "seed": 5,
+  "reader": {"mode": "ripple", "shape": "star", "around_listener": true, "beats": 16, "snap": 2, "density": 2, "touch": "chord", "level": 0.42, "rings": [3, 4], "there_and_back": true},
+  "grid": [
+    {"pillar": 28, "steps": "X.......x.......", "touch": 1},
+    {"pillar": 50, "steps": "..o...o...o.", "touch": 4}
+  ],
+  "drone": {"on": true, "level": 0.3},
+  "room": {"reverb_wet": 0.45}
+}

@@ -1,10 +1,10 @@
 # Ancient Music
 
-A playable model of five ancient places. The floor plan is the score: a playhead moves through the hall, and every pillar it touches rings. Height, shape and position of the stones become pitch, tone and rhythm, and you hear it all from the spot where you stand.
+A playable model of six ancient places. The floor plan is the score: a playhead moves through the hall, and every pillar it touches rings. Height, shape and position of the stones become pitch, tone and rhythm, and you hear it all from the spot where you stand.
 
 The desktop app (`temple_app.exe`) and an MCP server (`temple_mcp.exe`) are written in C++20 and work offline. An AI assistant connected through MCP can join the open app, change the music and play along.
 
-Inspired by **Unfrozen Music | Sacred Geometry** (`@unfrozen-music`). The places are the 42-pillar **Chennakeshava Temple in Belur**, **Halebidu** with 125 pillars, **El Castillo** at Chichén Itzá, **Stonehenge** and the **Süleymaniye Mosque**.
+Inspired by **Unfrozen Music | Sacred Geometry** (`@unfrozen-music`). The places are the 42-pillar **Chennakeshava Temple in Belur**, **Halebidu** with 125 pillars, **El Castillo** at Chichén Itzá, **Stonehenge**, the **Süleymaniye Mosque**, and the **Veerabhadra Temple in Lepakshi** with 781 pillars, one of which hangs from the ceiling.
 
 ## Download for Windows
 
@@ -18,9 +18,9 @@ Requires 64-bit Windows and OpenGL 3.3. If Windows reports missing VCRUNTIME or 
 
 1. Press **Surprise me**. You get a scale, instruments, a rhythm and a way to read the building.
 2. Press **Change a bit** to vary two or three details. **Go back** returns to the setup before, also when an AI changed it.
-3. Choose another reader under **Read the building**: **Radar** turns like a clock hand, **Ripple** opens like a drop in water, **Sweep** walks across the hall, and **Carving** climbs one pillar and plays its mouldings.
+3. Choose another reader under **Read the building**: **Radar** turns like a clock hand, **Ripple** opens like a drop in water, **Sweep** walks across the hall, **Rise** climbs all pillars together, and **Carving** climbs one pillar and plays its mouldings.
 4. Walk with the **arrow keys**. What is near gets louder, and with **Around me** the pattern follows you.
-5. Play along on the **Q–I** and **A–K** keys, or click pillars. Press **L** to record what you play as a loop.
+5. Play along on the **Q–I** and **A–K** keys, or click pillars. Most pillars are stacks of blocks with notes of their own, so click low or high, or hold and slide. Press **L** to record what you play as a loop.
 6. **Save idea** keeps the setup. **Make a 45 s sound file** writes a WAV to `renders`.
 
 The [playing guide](docs/playing-guide.md) covers the pads, the step grid, the loop recorder, singing and each of the five places.
@@ -58,7 +58,7 @@ The link is a named pipe that accepts only programs running under your own Windo
 - **Spatial sound:** travel time and level per pillar, a simple head model, first echoes from walls, floor, ceiling and domes, and a 16-line late field tuned to each hall's decay time. Slowing the speed of sound turns distance into rhythm.
 - **Pillars that answer:** a strike or a sung note makes stones of related pitch ring.
 - **Things to watch:** each note name has its own color on the pillars, pads, map and spectrum. Sand settles into patterns on a vibrating plate, and the sound climbing the selected pillar is drawn as a moving picture.
-- **20 MCP tools** for exploring halls, rendering patches and scores, measuring echoes and playing the open app.
+- **21 MCP tools** for exploring halls, rendering patches and scores, measuring echoes and playing the open app.
 
 ## Build from source on Windows
 
@@ -73,7 +73,7 @@ ctest --test-dir build --output-on-failure
 
 ## Run
 - **App:** `.\build\temple_app.exe`
-- **Tests:** `ctest --test-dir build --output-on-failure -j 3`, or directly `.\build\temple_tests.exe` and `python tests/test_mcp.py -v`
+- **Tests:** `ctest --test-dir build --output-on-failure -j 4`, or directly `.\build\temple_tests.exe` and `python tests/test_mcp.py -v`
 - **MCP server:** `.\build\temple_mcp.exe`
 
 Useful options for the app:

@@ -35,15 +35,15 @@ bool bigButton(const char* label, ImVec2 size, bool lit) {
     return hit;
 }
 
-// Buttons that share one row, the chosen one lit
+// Buttons that share one row or more, the chosen one lit
 template <size_t N>
-bool segmented(const char* id, int& chosen, const std::array<const char*, N>& names) {
+bool segmented(const char* id, int& chosen, const std::array<const char*, N>& names, size_t columns = N) {
     ImGui::PushID(id);
     const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
-    const float width = (ImGui::GetContentRegionAvail().x - gap * (N - 1)) / N;
+    const float width = (ImGui::GetContentRegionAvail().x - gap * (columns - 1)) / columns;
     bool changed = false;
     for (size_t i = 0; i < N; ++i) {
-        if (i) ImGui::SameLine(0, gap);
+        if (i % columns) ImGui::SameLine(0, gap);
         if (bigButton(names[i], {width, 0}, chosen == static_cast<int>(i))) {
             chosen = static_cast<int>(i);
             changed = true;
@@ -208,19 +208,22 @@ void makeTab(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiState& u
     changed |= ImGui::Checkbox("Metronome", &lab.click);
 
     heading("Read the building");
-    int mode = static_cast<int>(lab.reader);
-    if (segmented("reader", mode, std::array<const char*, 5>{"Off", "Radar", "Ripple", "Sweep", "Carving"})) {
+    static constexpr int kOrder[] = {0, 1, 2, 3, 5, 4}; // Rise sits beside the other hall readers.
+    int mode = kOrder[static_cast<int>(lab.reader)];
+    if (segmented("reader", mode, std::array<const char*, 6>{"Off", "Radar", "Ripple", "Sweep", "Rise", "Carving"}, 3)) {
+        mode = kOrder[mode];
         lab.reader = static_cast<ReaderMode>(mode);
         if (lab.reader == ReaderMode::Carving) lab.carvedPillar = engine.selectedPillarIndex();
         if (mode) lab.playing = true;
         changed = true;
-    }
+    } else mode = static_cast<int>(lab.reader);
     static constexpr const char* kExplain[] = {
         "The pillars wait for you.",
         "An arm turns like a clock hand and rings each pillar it touches.",
         "A ring opens from the middle, like a drop in water.",
         "A wall of light walks through the hall.",
-        "Light climbs one pillar. Thin parts of the carving play high notes, wide parts low ones."};
+        "Light climbs one pillar. Thin parts of the carving play high notes, wide parts low ones.",
+        "A sheet of light rises from the floor. Each pillar plays its blocks from bottom to top."};
     ImGui::PushTextWrapPos();
     ImGui::TextDisabled("%s", kExplain[mode]);
     ImGui::PopTextWrapPos();
@@ -239,6 +242,23 @@ void makeTab(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiState& u
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * .58f);
             changed |= ImGui::SliderInt("Arms", &lab.arms, 1, 8);
         }
+        if (lab.reader == ReaderMode::Ripple) {
+            int shape = static_cast<int>(lab.rippleShape);
+            if (segmented("shape", shape, std::array<const char*, 4>{"Circle", "Square", "Triangle", "Star"})) {
+                lab.rippleShape = static_cast<RippleShape>(shape);
+                changed = true;
+            }
+        }
+        if (lab.reader == ReaderMode::Radar || lab.reader == ReaderMode::Ripple || lab.reader == ReaderMode::Sweep) {
+            if (comboRow("Each pillar", touchName(lab.touch).c_str())) {
+                for (int touch : {Touch::Whole, Touch::Up, Touch::Down, Touch::UpDown, Touch::Chord})
+                    if (ImGui::Selectable(touchName(touch).c_str(), touch == lab.touch)) { lab.touch = touch; changed = true; }
+                ImGui::EndCombo();
+            }
+            tooltip("Wide blocks of a pillar ring lower than narrow ones. Let the light run through them.");
+            if (lab.touch == Touch::Up || lab.touch == Touch::Down || lab.touch == Touch::UpDown)
+                changed |= sliderRow("Climb", &lab.climbBeats, .1f, 8, "%.2f beats", "Time from the floor to the top of a pillar.");
+        }
         if (lab.reader == ReaderMode::Sweep) changed |= sliderRow("Direction", &lab.sweepAngle, 0, 360, "%.0f deg");
         if (lab.reader == ReaderMode::Carving) {
             const auto& pillars = engine.temple().pillars();
@@ -251,10 +271,17 @@ void makeTab(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiState& u
                 changed = true;
             }
             ImGui::EndDisabled();
+            int own = lab.ownStone;
+            if (segmented("own", own, std::array<const char*, 2>{"The hall answers", "Its own blocks"})) {
+                lab.ownStone = own;
+                changed = true;
+            }
+            tooltip("Either pillars with the right pitch play the shape, or the pillar itself does, block by block.");
         }
         changed |= ImGui::Checkbox("Backwards", &lab.reverse);
-        if (lab.reader != ReaderMode::Carving) {
-            ImGui::SameLine();
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("There and back", &lab.thereAndBack);
+        if (lab.reader == ReaderMode::Radar || lab.reader == ReaderMode::Ripple || lab.reader == ReaderMode::Sweep) {
             changed |= ImGui::Checkbox("Around me", &lab.aroundListener);
             tooltip("Centres the pattern on you. Walk, and the music changes.");
         }
@@ -274,11 +301,11 @@ void makeTab(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiState& u
         changed |= sliderRow("Luck", &lab.chance, 0.05f, 1, "%.2f", "1 plays every pillar. Lower leaves some out, by chance.");
         changed |= sliderRow("Loudness", &lab.level, 0.05f, 1);
         if (lab.reader != ReaderMode::Carving) {
-            static constexpr const char* kRings[] = {"Edge", "Aisle", "Inner", "Centre"};
+            const bool wide = engine.temple().presetId() == TemplePresetId::Lepakshi;
             for (int r = 0; r < 4; ++r) {
-                if (r) ImGui::SameLine();
+                if (wide ? r % 2 : r) ImGui::SameLine(wide ? ImGui::GetContentRegionAvail().x * .5f : 0);
                 bool on = lab.rings >> r & 1;
-                if (ImGui::Checkbox(kRings[r], &on)) { lab.rings ^= 1 << r; changed = true; }
+                if (ImGui::Checkbox(ringTitle(engine.temple().presetId(), r + 1), &on)) { lab.rings ^= 1 << r; changed = true; }
             }
         }
     }
@@ -326,11 +353,12 @@ void makeTab(AudioEngine& engine, const TelemetrySnapshot& telemetry, UiState& u
 
 void hallTab(AudioEngine& engine, CameraState& camera, const TelemetrySnapshot& telemetry, UiState& ui) {
     static constexpr const char* kHalls[] = {"Belur, 42 pillars", "Halebidu, 125 pillars", "El Castillo, Chichen Itza",
-                                             "Stonehenge", "S\xC3\xBCleymaniye, Istanbul"};
+                                             "Stonehenge", "S\xC3\xBCleymaniye, Istanbul", "Lepakshi, 781 pillars"};
+    static_assert(std::size(kHalls) == kTemplePresetCount);
     const int now = static_cast<int>(engine.temple().presetId());
     ImGui::SetNextItemWidth(-1);
     if (ImGui::BeginCombo("##hall", kHalls[now])) {
-        for (int i = 0; i < 5; ++i)
+        for (int i = 0; i < kTemplePresetCount; ++i)
             if (ImGui::Selectable(kHalls[i], i == now) && i != now) {
                 rememberSetup(engine, ui);
                 ui.patchName.clear();
@@ -378,6 +406,21 @@ void hallTab(AudioEngine& engine, CameraState& camera, const TelemetrySnapshot& 
             break;
         case TemplePresetId::Stonehenge: visit("Approach", 21, 0, 3.14159f, .16f); break;
         case TemplePresetId::ElCastillo: visit("Plaza", -9, 21, -.37f, .23f); break;
+        case TemplePresetId::Lepakshi:
+            visit("Hanging pillar", 9.2f, -9.3f, 2.17f, -.38f);
+            visit("Shrine", 0, 14, 1.5708f, .03f);
+            visit("Serpent", -18.6f, -11.5f, 3.55f, .10f);
+            visit("Swing", -26, -4.5f, 3.71f, .05f);
+            visit("Creepers", -17.9f, 5, 2.4f, .05f);
+            visit("Marriage hall", -28, 34.5f, -1.5708f, .10f);
+            visit("Cloister", 40.2f, 46.4f, 3.1416f, .02f);
+            visit("North gate", 9, -37.5f, 2.1f, .2f);
+            break;
+    }
+    if (site == TemplePresetId::Lepakshi) {
+        ImGui::PushTextWrapPos();
+        ImGui::TextDisabled("Pillar counts and tones follow the Unfrozen Music film. The distances between the halls are an estimate.");
+        ImGui::PopTextWrapPos();
     }
 
     heading("Air and stone");
@@ -436,9 +479,8 @@ void soundTab(AudioEngine& engine, UiState& ui) {
     };
     heading("Instruments");
     voiceCombo("All pillars", [](const auto&) { return true; }, [&](InstrumentType t) { engine.setGlobalInstrument(t); });
-    static constexpr const char* kRings[] = {"Edge", "Aisle", "Inner", "Centre"};
     for (int r = 1; r <= 4; ++r)
-        voiceCombo(kRings[r - 1], [r](const auto& p) { return p.ring == r; }, [&](InstrumentType t) {
+        voiceCombo(ringTitle(engine.temple().presetId(), r), [r](const auto& p) { return p.ring == r; }, [&](InstrumentType t) {
             std::vector<int> ids;
             for (const auto& p : pillars) if (p.ring == r) ids.push_back(p.id);
             for (int id : ids) engine.setPillarInstrument(id, t);
@@ -447,7 +489,15 @@ void soundTab(AudioEngine& engine, UiState& ui) {
 
     heading("Touch");
     VoiceParams vp = engine.voiceParams();
-    bool changed = sliderRow("Mallet", &vp.hardness, 0, 1, "%.2f", "0 is soft felt, 1 is bare wood.");
+    int feet = static_cast<int>(vp.feet);
+    bool changed = segmented("feet", feet, std::array<const char*, 3>{"As built", "All stand", "All hang"});
+    vp.feet = static_cast<Feet>(feet);
+    tooltip("A pillar that hangs from the ceiling can swing at its foot. That adds a deep hum far below its own tone. "
+            "Lepakshi has one such pillar, #34.");
+    LabSettings lab = engine.lab();
+    if (sliderRow("Climb", &lab.climbBeats, .1f, 8, "%.2f beats", "Time from floor to top when you play a pillar block by block."))
+        engine.setLab(lab);
+    changed |= sliderRow("Mallet", &vp.hardness, 0, 1, "%.2f", "0 is soft felt, 1 is bare wood.");
     changed |= sliderRow("Shimmer", &vp.shimmer, 0, 1, "%.2f", "A slow wave inside each note, from stone that is not quite even.");
     changed |= sliderRow("Bronze to stone", &vp.stoneMorph, 0, 1);
     changed |= sliderRow("Ring time", &vp.decayScale, .3f, 2.5f, "%.2fx");
@@ -544,21 +594,41 @@ void drawMap(AudioEngine& engine, TempleRenderer& renderer, CameraState& camera,
         const bool active = static_cast<int>(i) == selected;
         const float ring = i < telemetry.pillarEnvelopes.size() ? std::min(1.f, telemetry.pillarEnvelopes[i] * 4) : 0;
         const auto c = pitchColor(engine.pillarHz(p), sa);
-        const float radius = ((active ? 6.f : 4.2f) + 7.f * ring) * s;
+        const float radius = ((active ? 6.f : 4.2f) + 7.f * ring) * s * (hall.pillars().size() > 200 ? .62f : 1.f);
         const ImU32 color = ImGui::ColorConvertFloat4ToU32({c.r, c.g, c.b, .72f + .28f * ring});
         draw->AddCircleFilled(center, radius + 1.8f * s, IM_COL32(14, 18, 20, 225));
         draw->AddCircleFilled(center, radius, color);
         if (active) draw->AddCircle(center, radius + 4 * s, IM_COL32(255, 236, 190, 255), 0, 1.6f * s);
     }
+    auto caption = [&](float x, float z, const char* title) {
+        auto pos = screen({x, 0, z});
+        const auto size = ImGui::CalcTextSize(title);
+        pos.x -= size.x * .5f;
+        pos.y -= size.y * .5f;
+        draw->AddRectFilled({pos.x - 6, pos.y - 4}, {pos.x + size.x + 6, pos.y + size.y + 4}, IM_COL32(14, 32, 34, 218), 4);
+        draw->AddText(pos, IM_COL32(250, 240, 217, 255), title);
+    };
+    if (hall.presetId() == TemplePresetId::Lepakshi) {
+        caption(0, -55.5f, "North gate");
+        caption(-60, 0, "West gate");
+        caption(60, 0, "East gate");
+        caption(0, 55.5f, "Cloister   363");
+        caption(0, -24.4f, "Dance hall   70");
+        caption(0, 42.8f, "Inner halls   97");
+        caption(-28, 4.2f, "Hall of creepers   42");
+        caption(-28, 44.6f, "Marriage hall   38");
+        caption(-33, -3.9f, "Swing   4");
+        caption(-19.8f, -18.4f, "Serpent");
+        caption(28, 0, "Small halls   130");
+        for (const auto& p : hall.pillars()) {
+            if (!p.hanging) continue;
+            const auto at = screen(p.position);
+            draw->AddCircle(at, 9 * s, IM_COL32(255, 120, 90, 255), 0, 1.8f * s);
+            draw->AddLine({at.x + 9 * s, at.y}, screen({22, 0, p.position.z}), IM_COL32(255, 120, 90, 255), 1.4f * s);
+            caption(28, p.position.z, "Hanging pillar #34");
+        }
+    }
     if (hall.presetId() == TemplePresetId::Halebidu125) {
-        auto caption = [&](float x, float z, const char* title) {
-            auto pos = screen({x, 0, z});
-            const auto size = ImGui::CalcTextSize(title);
-            pos.x -= size.x * .5f;
-            pos.y -= size.y * .5f;
-            draw->AddRectFilled({pos.x - 6, pos.y - 4}, {pos.x + size.x + 6, pos.y + size.y + 4}, IM_COL32(14, 32, 34, 218), 4);
-            draw->AddText(pos, IM_COL32(250, 240, 217, 255), title);
-        };
         caption(-8, -20, "North hall");
         caption(-8, 20, "South hall");
         caption(14, -17.5f, "North Nandi   19");
@@ -588,8 +658,21 @@ const char* shortInstrument(InstrumentType type) {
     return kNames[static_cast<int>(type)];
 }
 
-std::string pillarNote(const AudioEngine& engine, const PillarSpec& p) {
-    float hz = engine.pillarHz(p);
+const char* ringTitle(TemplePresetId site, int ring) {
+    static constexpr const char* kUsual[] = {"Edge", "Aisle", "Inner", "Centre"};
+    static constexpr const char* kLepakshi[] = {"Cloister", "Courtyard", "Inner halls", "Dance hall"};
+    return (site == TemplePresetId::Lepakshi ? kLepakshi : kUsual)[std::clamp(ring, 1, 4) - 1];
+}
+
+std::string touchName(int touch) {
+    if (touch > 0) return "Block " + std::to_string(touch) + (touch == 1 ? ", at the floor" : "");
+    for (size_t i = 1; i < kHands.size(); ++i)
+        if (kHands[i].touch == touch) return kHands[i].name;
+    return "";
+}
+
+std::string pillarNote(const AudioEngine& engine, const PillarSpec& p, int tier) {
+    float hz = engine.tierHz(p, tier);
     if (p.instrument == InstrumentType::BansuriFlute) hz *= std::exp2(float(engine.voiceParams().fluteOctaveShift));
     if (p.instrument == InstrumentType::GlassMallet) hz *= 4;
     return engine.tuning().analyzeFrequency(hz).noteName;

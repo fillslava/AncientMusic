@@ -18,20 +18,37 @@ bool usesModes(InstrumentType t) {
 }
 }
 
-void PillarVoice::configure(const PillarSpec& spec, float sampleRate) {
+void PillarVoice::prepare(float sampleRate) {
     sampleRate_ = std::max(8000.0f, sampleRate);
-    symmetryFold_ = spec.symmetryFold;
-    instrument_ = spec.instrument;
-    seed_ = 0x9E3779B9u ^ static_cast<uint32_t>(spec.id * 2654435761u);
     string_.assign(static_cast<size_t>(sampleRate_ / 20.0f) + 8, 0.0f);
-    buildProfileWavetable(spec.profileRadius);
-    setFrequency(spec.baseHzAt440);
     declick_ = 0.0f;
     silence();
 }
 
-void PillarVoice::setFrequency(float freqHz) {
+void PillarVoice::assign(const Stone& stone) {
+    // Fade from the last sample if the voice was still ringing for somebody else.
+    const float last = isActive() ? lastOut_ : 0.0f;
+    symmetryFold_ = stone.symmetryFold;
+    hanging_ = stone.hanging;
+    instrument_ = stone.instrument;
+    wave_ = stone.wave;
+    seed_ = 0x9E3779B9u ^ static_cast<uint32_t>(stone.seed * 2654435761u);
+    silence();
+    declick_ = last;
+    envLevel_ = std::abs(last);
+    setFrequency(stone.hz, stone.humHz);
+}
+
+void PillarVoice::configure(const PillarSpec& spec, float sampleRate) {
+    prepare(sampleRate);
+    ownWave_ = carvedWave(spec.profileRadius);
+    assign({static_cast<uint32_t>(spec.id), spec.symmetryFold, spec.hanging, spec.instrument, ownWave_.data(),
+            spec.baseHzAt440, spec.baseHzAt440 * kHangingHum});
+}
+
+void PillarVoice::setFrequency(float freqHz, float humHz) {
     freqHz_ = std::clamp(freqHz, 20.0f, sampleRate_ * 0.42f);
+    humHz_ = humHz > 0.0f ? humHz : freqHz_ * kHangingHum;
     updateModalCoefficients();
 }
 
@@ -65,7 +82,7 @@ void PillarVoice::silence() {
     envLevel_ = lastOut_ = prevOut_ = noiseLp_ = declick_ = 0.0f;
 }
 
-void PillarVoice::buildProfileWavetable(const std::array<float, kVerticalTiers>& profile) {
+std::vector<float> PillarVoice::carvedWave(const std::array<float, kVerticalTiers>& profile) {
     // Trace up left silhouette (0..63) and back down negated right silhouette (63..0)
     // matching wiWXbNTD-w4's pillar-on-its-side wavetable conversion
     constexpr int N = kWavetableSize;
@@ -96,17 +113,18 @@ void PillarVoice::buildProfileWavetable(const std::array<float, kVerticalTiers>&
         a[h] *= std::sin(x) / x;
         b[h] *= std::sin(x) / x;
     }
-    wavetable_.assign(static_cast<size_t>(N) * kWavetableLevels, 0.0f);
+    std::vector<float> wave(static_cast<size_t>(N) * kWavetableLevels, 0.0f);
     float peak = 1e-6f;
     for (int level = 0; level < kWavetableLevels; ++level) {
-        float* table = wavetable_.data() + static_cast<size_t>(level) * N;
+        float* table = wave.data() + static_cast<size_t>(level) * N;
         for (int h = 1; h <= (kMaxHarmonics >> level); ++h)
             for (int i = 0; i < N; ++i)
                 table[i] += a[h] * kSine[(h * i + N / 4) % N] + b[h] * kSine[(h * i) % N];
         if (level == 0)
             for (int i = 0; i < N; ++i) peak = std::max(peak, std::abs(table[i]));
     }
-    for (float& v : wavetable_) v /= peak;
+    for (float& v : wave) v /= peak;
+    return wave;
 }
 
 void PillarVoice::updateModalCoefficients() {
@@ -142,6 +160,7 @@ void PillarVoice::updateModalCoefficients() {
     const float morph = std::clamp(params_.stoneMorph, 0.0f, 1.0f);
     const float shimmer = std::clamp(params_.shimmer, 0.0f, 1.0f);
     // Higher flute count (64-point fluted star) adds delicate harmonic shimmer
+    hum_ = hangs();
     const float folds = (symmetryFold_ >= 64) ? 1.015f : (symmetryFold_ >= 16) ? 1.007f : 1.0f;
 
     for (int k = 0; k < kNumModes; ++k) {
@@ -170,8 +189,20 @@ void PillarVoice::updateModalCoefficients() {
         } else if (paired && !drum) {
             gain *= 1.0f - 0.35f * shimmer;
         }
+        if (hum_) {
+            if (k == 0) {
+                // The shaft swings from its one fixed end, slowly and for a long time.
+                f = humHz_;
+                gain = 1.15f;
+                t60 = 7.0f * params_.decayScale;
+            } else if (j == 1) {
+                f *= kHangingFirst;
+            }
+            // A flute or a string has no stone modes of its own. Only the hum joins in.
+            if (k > 0 && !usesModes(instrument_)) gain = 0.0f;
+        }
         ratio_[k] = f / freqHz_;
-        if (f >= sampleRate_ * 0.45f) {
+        if (f >= sampleRate_ * 0.45f || gain == 0.0f) {
             gain_[k] = stepRe_[k] = stepIm_[k] = 0.0f;
             continue;
         }
@@ -190,7 +221,7 @@ void PillarVoice::updateModalCoefficients() {
     stringLoss_ = std::pow(10.0f, -3.0f / (freqHz_ * std::max(0.2f, 5.5f * params_.decayScale)));
 }
 
-void PillarVoice::exciteModes(float v, float brightness) {
+void PillarVoice::exciteModes(float v, float brightness, float height) {
     // A soft or slow mallet stays in contact longer, which mutes partials above
     // the reciprocal of the contact time.
     const float corner = 1.6f + 9.0f * brightness * brightness;
@@ -199,20 +230,30 @@ void PillarVoice::exciteModes(float v, float brightness) {
     for (int k = 0; k < kNumModes; ++k) {
         const float r = ratio_[k] / (top * corner);
         const float contact = (1.0f + 1.0f / (corner * corner)) / (1.0f + r * r);
+        float place = 1.0f;
+        if (hum_ && k == 0) {
+            // The free foot swings widest and the ceiling holds the top still.
+            const float down = height < 0.0f ? 0.7f : 1.0f - height;
+            place = down * down * (1.5f - 0.5f * down);
+        } else if (height >= 0.0f && ratio_[k] > 1.5f * top) {
+            // A stroke near a node of an overtone leaves that overtone out.
+            const int j = k < 8 ? k : k - 6;
+            place = 0.45f + 0.65f * std::abs(std::sin(0.5f * kTwoPi * j * (0.08f + 0.84f * height)));
+        }
         // Start at a zero crossing.
-        im_[k] -= v * gain_[k] * std::min(1.0f, contact) * (glass ? 0.55f : 0.46f);
+        im_[k] -= v * gain_[k] * place * std::min(1.0f, contact) * (glass ? 0.55f : 0.46f);
     }
 }
 
-void PillarVoice::strike(float velocity) {
+void PillarVoice::strike(float velocity, float height) {
     if (velocity <= 0.0f) return;
     const float v = std::min(velocity, 1.5f);
     const float brightness = std::clamp(params_.hardness + 0.45f * (v - 0.6f), 0.05f, 1.0f);
     strikeEnv_ = std::min(1.5f, strikeEnv_ + v);
     sustainEnv_ = std::max(sustainEnv_, v);
     // Rubbing starts with a scrape, not a full stroke.
-    if (usesModes(instrument_))
-        exciteModes(instrument_ == InstrumentType::RubbedStone ? 0.3f * v : v, brightness);
+    if (usesModes(instrument_) || hum_)
+        exciteModes(instrument_ == InstrumentType::RubbedStone ? 0.3f * v : v, brightness, height);
     if (instrument_ == InstrumentType::ModalBell || instrument_ == InstrumentType::GlassMallet ||
         instrument_ == InstrumentType::TempleDrum) {
         const bool drum = instrument_ == InstrumentType::TempleDrum;
@@ -297,7 +338,8 @@ void PillarVoice::processBlock(float* out, int count) {
     };
     // Fast path: nothing feeds the bank during this block, so run it in one go.
     const bool ringing = modal && instrument_ != InstrumentType::RubbedStone && bloom_ <= 0.0f;
-    if (ringing) renderModes(out, count);
+    const bool hum = hum_ && !modal;
+    if (ringing || hum) renderModes(out, count);
 
     for (int n = 0; n < count; ++n) {
         strikeEnv_ *= strikeDecay_;
@@ -391,7 +433,8 @@ void PillarVoice::processBlock(float* out, int count) {
             int level = 0;
             while (level < kWavetableLevels - 1 &&
                    freqHz_ * (1 << (kWavetableLevels - level)) > sampleRate_ * 0.45f) ++level;
-            const float* table = wavetable_.data() + static_cast<size_t>(level) * kWavetableSize;
+            if (!wave_) break;
+            const float* table = wave_ + static_cast<size_t>(level) * kWavetableSize;
             phase_ += freqHz_ * dt;
             phase_ -= std::floor(phase_);
             const float at = phase_ * kWavetableSize;
@@ -435,6 +478,7 @@ void PillarVoice::processBlock(float* out, int count) {
         }
         }
 
+        if (hum) y += 0.6f * out[n];
         if (declick_ != 0.0f) {
             y += declick_;
             declick_ *= 0.994f;

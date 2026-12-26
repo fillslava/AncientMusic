@@ -12,6 +12,13 @@ struct StandingStone {
     float height, angle;
 };
 
+// A block nobody can walk through, seen from above
+struct Solid {
+    enum class Kind { Wall, Shrine, Sculpture };
+    float x0, z0, x1, z1, height;
+    Kind kind;
+};
+
 class TempleModel {
 public:
     TempleModel() = default;
@@ -25,6 +32,7 @@ public:
     const std::vector<PillarSpec>& pillars() const { return pillars_; }
     std::vector<PillarSpec>& pillarsMut() { return pillars_; }
     const std::vector<StandingStone>& bluestones() const { return bluestones_; }
+    const std::vector<Solid>& solids() const { return solids_; }
     Vec3 walkablePosition(Vec3 p) const;
     const ListenerPose& defaultListener() const { return defaultListener_; }
 
@@ -40,8 +48,7 @@ private:
     void buildElCastillo();
     void buildStonehenge();
     void buildSuleymaniye();
-
-    static void populateMoldingProfile(PillarSpec& pillar);
+    void buildLepakshi();
 
     TemplePresetId presetId_ = TemplePresetId::Belur42;
     std::string name_;
@@ -50,6 +57,7 @@ private:
     ListenerPose defaultListener_;
     std::vector<PillarSpec> pillars_;
     std::vector<StandingStone> bluestones_;
+    std::vector<Solid> solids_;
 };
 
 } // namespace temple

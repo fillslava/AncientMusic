@@ -32,4 +32,9 @@ nlohmann::json variationPatch(const AudioEngine& engine, uint32_t seed);
 std::string stepsToText(const GridRow& row);
 bool textToSteps(const std::string& text, GridRow& row);
 
+// "whole", "up", "down", "up_down", "chord", or a tier number counted from the floor.
+// A pillar limits the numbers to the tiers it has. Throws like applyPatch.
+int touchFromJson(const nlohmann::json& value, const PillarSpec* pillar, const std::string& where);
+nlohmann::json touchToJson(int touch);
+
 } // namespace temple

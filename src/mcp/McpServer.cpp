@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <map>
+#include <memory>
 #include <sstream>
 
 namespace temple {
@@ -62,12 +64,21 @@ json McpServer::buildToolsList() const {
     return json::array({
         {
             {"name", "get_temple_state"},
-            {"description", "Return current temple preset, 3D listener pose, reference A4 tuning (440/432 Hz), pillar instruments, and acoustic parameters."},
-            {"inputSchema", {{"type", "object"}, {"properties", json::object()}}}
+            {"description", "Return the current temple, listener pose, tuning, room and its pillars with pitch, shape and position. Zones group the pillars. A hall with more than 150 pillars lists them only for a zone or for pillar_ids."},
+            {"inputSchema", {{"type", "object"}, {"properties", {
+                {"zone", {{"type", "string"}, {"description", "Name of a zone, such as 'dance hall'"}}},
+                {"pillar_ids", {{"type", "array"}, {"items", {{"type", "integer"}}}}}
+            }}}}
+        },
+        {
+            {"name", "describe_pillar"},
+            {"description", "Show how one pillar is built: its blocks (tiers) from the floor up, each with height, width, frequency and note. Wide blocks ring low and loud, narrow ones high and soft. Use the tier numbers as a touch in scores, patches and live_play."},
+            {"inputSchema", {{"type", "object"}, {"properties", {{"pillar_id", {{"type", "integer"}}}}},
+                             {"required", json::array({"pillar_id"})}}}
         },
         {
             {"name", "set_temple_preset"},
-            {"description", "Switch active 3D temple preset (belur-chennakeshava, halebidu-hoysaleswara, chichen-itza-el-castillo, stonehenge, istanbul-suleymaniye)."},
+            {"description", "Switch active 3D temple preset (belur-chennakeshava, halebidu-hoysaleswara, chichen-itza-el-castillo, stonehenge, istanbul-suleymaniye, lepakshi-veerabhadra)."},
             {"inputSchema", {
                 {"type", "object"},
                 {"properties", {{"preset", {{"type", "string"}}}}},
@@ -134,13 +145,14 @@ json McpServer::buildToolsList() const {
         },
         {
             {"name", "render_score"},
-            {"description", "Render timed music in the current hall at the current listener. Each event is [beat from zero, pillar ID, velocity 0.001..1]. Map instrument names to pillar IDs in voices, e.g. {\"glass_mallet\":[39,41]}. Uses independent score settings (default A4 440, BPM 72). Include decay time in duration_sec. Writes a stereo WAV under renders."},
+            {"description", "Render timed music in the current hall at the current listener. Each event is [beat from zero, pillar ID, velocity 0.001..1] with an optional fourth item, the touch: \"whole\" (default), \"up\", \"down\", \"up_down\", \"chord\" or a tier number from describe_pillar. climb_beats is the time a climb takes. Map instrument names to pillar IDs in voices, e.g. {\"glass_mallet\":[39,41]}. Uses independent score settings (default A4 440, BPM 72). Include decay time in duration_sec. Writes a stereo WAV under renders."},
             {"inputSchema", {
                 {"type", "object"},
                 {"properties", {
                     {"output_name", {{"type","string"}}},
                     {"bpm", {{"type","number"},{"minimum",20},{"maximum",300}}},
                     {"duration_sec", {{"type","number"},{"minimum",0.5},{"maximum",180}}},
+                    {"climb_beats", {{"type","number"},{"minimum",0.05},{"maximum",16}}},
                     {"normalize_peak_dbfs", {{"type","number"},{"minimum",-24},{"maximum",-1}}},
                     {"reference_a4_hz", {{"type","number"},{"minimum",380},{"maximum",480}}},
                     {"decay_scale", {{"type","number"},{"minimum",0.3},{"maximum",2.5}}},
@@ -150,7 +162,7 @@ json McpServer::buildToolsList() const {
                     {"rt60_scale", {{"type","number"},{"minimum",0.3},{"maximum",3}}},
                     {"voices", {{"type","object"},{"additionalProperties", {{"type","array"},{"items",{{"type","integer"}}}}}}},
                     {"events", {{"type","array"},{"minItems",1},{"maxItems",4096},
-                                {"items", {{"type","array"},{"minItems",3},{"maxItems",3},{"items",{{"type","number"}}}}}}}
+                                {"items", {{"type","array"},{"minItems",3},{"maxItems",4},{"items",{{"type",{"number","string"}}}}}}}}
                 }},
                 {"required", json::array({"duration_sec", "voices", "events"})}
             }}
@@ -270,11 +282,11 @@ json McpServer::buildToolsList() const {
         },
         {
             {"name", "live_play"},
-            {"description", "Strike pillars in the user's open app now, on top of whatever is playing. Each event is [beat from now, pillar ID, velocity 0..1]. Up to 512 events within two minutes."},
+            {"description", "Strike pillars in the user's open app now, on top of whatever is playing. Each event is [beat from now, pillar ID, velocity 0..1] with an optional touch: \"up\", \"down\", \"up_down\", \"chord\" or a tier number. Up to 512 events within two minutes."},
             {"inputSchema", {{"type", "object"}, {"properties", {
                 {"bpm", {{"type","number"},{"minimum",20},{"maximum",300}}},
                 {"events", {{"type","array"},{"minItems",1},{"maxItems",512},
-                            {"items", {{"type","array"},{"minItems",3},{"maxItems",3},{"items",{{"type","number"}}}}}}}
+                            {"items", {{"type","array"},{"minItems",3},{"maxItems",4},{"items",{{"type",{"number","string"}}}}}}}}
             }}, {"required", json::array({"events"})}}}
         },
         {
@@ -305,12 +317,62 @@ json McpServer::buildResourcesList() const {
     });
 }
 
-json McpServer::toolGetTempleState() {
+json McpServer::toolDescribePillar(const json& args) {
+    const auto* p = engine_.temple().findPillarById(args.at("pillar_id").get<int>());
+    if (!p) return {{"error", "This hall has no such pillar"}};
+    json tiers = json::array();
+    for (int i = 0; i < p->tierCount; ++i) {
+        const auto& t = p->tiers[i];
+        const float hz = engine_.tierHz(*p, i);
+        tiers.push_back({{"tier", i + 1}, {"from_m", t.low * p->heightM}, {"to_m", t.high * p->heightM},
+                         {"width_m", 2 * t.width}, {"freq_hz", hz}, {"loudness", t.level},
+                         {"note", engine_.tuning().analyzeFrequency(hz).noteName}});
+    }
+    const float hz = engine_.pillarHz(*p);
+    json result = {{"id", p->id}, {"temple", templePresetName(engine_.temple().presetId())}, {"shape", p->shape},
+                   {"zone", p->ringName}, {"ring", p->ring}, {"height_m", p->heightM}, {"freq_hz", hz},
+                   {"note", engine_.tuning().analyzeFrequency(hz).noteName},
+                   {"instrument", instrumentTypeName(p->instrument)}, {"hanging", p->hanging}, {"tiers", tiers}};
+    if (p->hanging) result["hum_hz"] = hz * PillarVoice::kHangingHum;
+    return result;
+}
+
+json McpServer::toolGetTempleState(const json& args) {
     auto snap = engine_.snapshotTelemetry();
     const auto& t = engine_.temple();
+    const auto zone = args.value("zone", std::string());
+    std::vector<int> wanted;
+    if (args.contains("pillar_ids")) wanted = args.at("pillar_ids").get<std::vector<int>>();
+    json zones = json::array();
+    std::vector<std::string> names;
+    for (const auto& p : t.pillars())
+        if (std::find(names.begin(), names.end(), p.ringName) == names.end()) names.push_back(p.ringName);
+    for (const auto& name : names) {
+        int count = 0, ring = 0;
+        float low = 1e9f, high = 0;
+        json ranges = json::array();
+        std::map<std::string, int> shapes;
+        for (const auto& p : t.pillars()) {
+            if (p.ringName != name) continue;
+            ++count;
+            ring = p.ring;
+            low = std::min(low, engine_.pillarHz(p));
+            high = std::max(high, engine_.pillarHz(p));
+            ++shapes[p.shape];
+            if (!ranges.empty() && ranges.back()[1] == p.id - 1) ranges.back()[1] = p.id;
+            else ranges.push_back({p.id, p.id});
+        }
+        zones.push_back({{"zone", name}, {"ring", ring}, {"count", count}, {"ids", ranges}, {"shapes", shapes},
+                         {"lowest_hz", low}, {"highest_hz", high}});
+    }
+    if (!zone.empty() && std::find(names.begin(), names.end(), zone) == names.end())
+        return {{"error", "No zone called " + zone}, {"zones", zones}};
+    const bool listed = t.pillars().size() <= 150 || !zone.empty() || !wanted.empty();
     json pillarsJson = json::array();
-    for (size_t i = 0; i < t.pillars().size(); ++i) {
+    for (size_t i = 0; i < t.pillars().size() && listed; ++i) {
         const auto& p = t.pillars()[i];
+        if (!zone.empty() && p.ringName != zone) continue;
+        if (!wanted.empty() && std::find(wanted.begin(), wanted.end(), p.id) == wanted.end()) continue;
         float hz = engine_.pillarHz(p);
         auto nInfo = engine_.tuning().analyzeFrequency(hz);
         pillarsJson.push_back({
@@ -322,10 +384,12 @@ json McpServer::toolGetTempleState() {
             {"freq_hz", hz},
             {"note", nInfo.noteName},
             {"swara", nInfo.swaraName},
+            {"tiers", p.tierCount},
             {"pos", {p.position.x, p.position.y, p.position.z}}
         });
+        if (p.hanging) pillarsJson.back()["hanging"] = true;
     }
-    return {
+    json state = {
         {"temple", t.name()},
         {"preset", templePresetName(t.presetId())},
         {"location", t.location()},
@@ -347,8 +411,11 @@ json McpServer::toolGetTempleState() {
             {"yaw_deg", snap.listener.yawRad * 57.29578f}
         }},
         {"pillar_count", t.pillars().size()},
+        {"zones", zones},
         {"pillars", pillarsJson}
     };
+    if (!listed) state["hint"] = "Too many pillars for one list. Pass zone or pillar_ids to see them.";
+    return state;
 }
 
 json McpServer::toolSetTemplePreset(const json& args) {
@@ -444,7 +511,8 @@ json McpServer::toolRenderScore(const json& args) {
     auto count = score.hits.size();
     float duration = score.durationSec;
     // Keep an experiment's tuning, voices and wave history intact across score renders.
-    AudioEngine take;
+    const auto onHeap = std::make_unique<AudioEngine>(); // Too large for a small stack
+    AudioEngine& take = *onHeap;
     if (!take.initialize(engine_.temple().presetId(), dataDir_))
         return {{"error", "Could not load hall for score"}};
     take.setListenerPose(engine_.listenerPose());
@@ -719,7 +787,7 @@ json McpServer::toolRenderAcousticMapPng(const json& args) {
         unsigned char r = static_cast<unsigned char>(std::min(255.0f, 120.0f + env * 135.0f));
         unsigned char g = static_cast<unsigned char>(std::min(255.0f, (symp ? 235.0f : 105.0f) + env * 110.0f));
         unsigned char b = static_cast<unsigned char>(std::min(255.0f, (symp ? 145.0f : 85.0f)));
-        int rad = int(scale*((static_cast<int>(i) == selIdx) ? .55f : .39f));
+        int rad = std::max(static_cast<int>(i) == selIdx ? 4 : 2, int(scale*((static_cast<int>(i) == selIdx) ? .55f : .39f)));
         fillCircle(px, py, rad, r, g, b);
     }
 
@@ -771,7 +839,8 @@ json McpServer::dispatchToolCall(const std::string& name, const json& args) {
                 !engine_.temple().findPillarById(id.get<int>()))
                 return {{"error", "Invalid pillar ID for this hall"}};
     }
-    if (name == "get_temple_state")             return toolGetTempleState();
+    if (name == "get_temple_state")             return toolGetTempleState(args);
+    if (name == "describe_pillar")              return toolDescribePillar(args);
     if (name == "set_temple_preset")            return toolSetTemplePreset(args);
     if (name == "set_listener_position")        return toolSetListenerPosition(args);
     if (name == "set_room_acoustics") {
@@ -870,35 +939,43 @@ json McpServer::toolDescribeMusicLab() {
     for (int i = 0; i < kInstrumentCount; ++i) instruments.push_back(instrumentTypeName(static_cast<InstrumentType>(i)));
     return {
         {"how_it_works", "The floor plan is a score. A playhead moves through the hall and strikes every pillar it touches, so "
-                         "position becomes rhythm and pillar height, shape and place become pitch. A step grid, a recorded "
+                         "position becomes rhythm and pillar height, shape and place become pitch. "
+                         "Each pillar is a stack of blocks (tiers) with tones of their own: a touch plays one of them, runs "
+                         "through them or strikes them together. A step grid, a recorded "
                          "loop and a tanpura-like drone run on the same clock. A patch holds all of it. Every section and "
                          "field is optional: missing ones keep their current value, unknown ones are reported."},
-        {"workflow", {"get_temple_state lists pillar IDs, rings and pitches of a hall.",
+        {"workflow", {"get_temple_state lists pillar IDs, rings and pitches of a hall. describe_pillar lists the tiers of one pillar.",
                       "surprise_patch gives a starting idea.",
                       "render_patch writes a WAV and returns loudness and spectrum, so you can check your work.",
                       "live_status shows what the user is hearing. live_apply_patch changes it. live_play adds single notes."}},
         {"fields", {
-            {"temple", "belur, halebidu, el_castillo, stonehenge or suleymaniye. Changing it clears lab, loop and instruments."},
+            {"temple", "belur, halebidu, el_castillo, stonehenge, suleymaniye or lepakshi (781 pillars, #34 hangs from the ceiling). Changing it clears lab, loop and instruments."},
             {"listener", "[x, z, yaw_degrees] in metres"},
             {"tuning", "a4 380-480, scale, root note name, just true for whole-number ratios"},
             {"room", "enabled, early_gain 0-1, reverb_wet 0-1, rt60_scale 0.3-3, dome_focus 0-1, sound_speed 85-1000 m/s, "
                      "sympathy 0-1, stair_chirp, clay_jars"},
-            {"voice", "stone_morph 0-1 (bronze to soapstone), decay_scale 0.3-2.5, flute_octave_shift 0-3, hardness 0-1, shimmer 0-1"},
+            {"voice", "stone_morph 0-1 (bronze to soapstone), decay_scale 0.3-2.5, flute_octave_shift 0-3, hardness 0-1, shimmer 0-1, "
+                      "feet as_built, stand or hang (a hanging pillar adds a hum 2.7 octaves below its tone)"},
             {"instruments", "{\"all\":name, name:[pillar IDs or \"ring 1\"..\"ring 4\"]}. Ring 1 is the outer edge, ring 4 the centre."},
-            {"tempo", "bpm 20-300, swing 0-1"},
+            {"touch", "How a pillar is struck: whole, up, down, up_down, chord, or a tier number counted from the floor"},
+            {"tempo", "bpm 20-300, swing 0-1, climb_beats 0.05-16 (time of a touch from floor to top)"},
             {"play", "true starts the readers, grid and loop"},
             {"seed", "whole number, repeats the same chances"},
             {"reader", {
                 {"mode", "off; radar = a turning arm; ripple = a growing ring; sweep = a wall crossing the plan; "
-                         "carving = the playhead climbs one pillar and each moulding plays the pillar tuned closest to its width"},
+                         "carving = the playhead climbs one pillar and each moulding plays the pillar tuned closest to its width; "
+                         "rise = a level sheet of light climbs all pillars at once and plays every tier it passes"},
+                {"touch", "how radar, ripple and sweep play each pillar"}, {"there_and_back", "true returns on the same way"},
+                {"shape", "outline of the ripple: circle, square, triangle or star"},
+                {"own_stone", "true lets the carved pillar sound its own tiers instead of other pillars"},
                 {"beats", "length of one pass, 0.5-256"}, {"arms", "1-8"}, {"reverse", "true or false"},
                 {"around_listener", "centre the playhead on the listener"}, {"angle_deg", "direction of sweep"},
                 {"snap", "steps per beat, 0 = strike exactly on contact"}, {"density", "most strikes per step, 1-32"},
                 {"chance", "0-1"}, {"level", "0-1"}, {"rings", "list of rings that may sound"}, {"pillar", "ID read by carving"}}},
-            {"grid", "up to 8 rows {pillar, steps, chance, mute}. steps is text, one character per sixteenth: X loud, x normal, "
+            {"grid", "up to 8 rows {pillar, steps, chance, mute, touch}. steps is text, one character per sixteenth: X loud, x normal, "
                      "o soft, . rest, up to 32. Rows of different lengths drift against each other."},
             {"grid_on", "true or false, keeps the rows"},
-            {"loop", "bars 1-16, snap, mute, notes [[beat, pillar_id, velocity]]"},
+            {"loop", "bars 1-16, snap, mute, notes [[beat, pillar_id, velocity, layer, touch]], the last two optional"},
             {"drone", "on, level 0-1. Tanpura strings on Sa and Pa."},
             {"click", "metronome"}}},
         {"instruments", instruments},
@@ -913,7 +990,8 @@ json McpServer::toolRenderPatch(const json& args) {
     const float duration = args.value("duration_sec", 20.0f);
     if (!(duration >= 1 && duration <= 180)) return {{"error", "duration_sec must be between 1 and 180"}};
     json patch = patchArgument(args);
-    AudioEngine take;
+    const auto onHeap = std::make_unique<AudioEngine>(); // Too large for a small stack
+    AudioEngine& take = *onHeap;
     if (!take.initialize(engine_.temple().presetId(), dataDir_)) return {{"error", "Could not load hall"}};
     if (patch.is_object() && !patch.contains("play")) patch["play"] = true;
     loadPatch(take, patch);
@@ -971,7 +1049,7 @@ std::string McpServer::handleMessage(const std::string& jsonLine) {
             }},
             {"serverInfo", {
                 {"name", "ancient-temple-synth-mcp"},
-                {"version", "0.4.0"}
+                {"version", "0.5.0"}
             }}
         };
     } else if (method == "ping") {

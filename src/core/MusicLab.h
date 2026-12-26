@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace temple {
 
@@ -15,17 +16,25 @@ enum class ReaderMode : int {
     Radar = 1,   // An arm turns around the centre like a clock hand
     Ripple = 2,  // A ring opens from the centre
     Sweep = 3,   // A wall of light crosses the plan
-    Carving = 4  // The playhead climbs one pillar and the hall plays its mouldings
+    Carving = 4, // The playhead climbs one pillar and plays its mouldings
+    Rise = 5     // A level sheet of light climbs all pillars at once
 };
-constexpr int kReaderCount = 5;
+constexpr int kReaderCount = 6;
 
-inline constexpr std::array<const char*, kReaderCount> kReaderKeys = {"off", "radar", "ripple", "sweep", "carving"};
+inline constexpr std::array<const char*, kReaderCount> kReaderKeys = {"off", "radar", "ripple", "sweep", "carving", "rise"};
 
 inline bool parseReader(const std::string& s, ReaderMode& out) {
     for (int i = 0; i < kReaderCount; ++i)
         if (s == kReaderKeys[i]) { out = static_cast<ReaderMode>(i); return true; }
     return false;
 }
+
+// Outline of the ripple as it opens
+enum class RippleShape : int { Circle = 0, Square = 1, Triangle = 2, Star = 3 };
+constexpr int kRippleShapeCount = 4;
+inline constexpr std::array<const char*, kRippleShapeCount> kRippleKeys = {"circle", "square", "triangle", "star"};
+// Distance from the middle to the outline in one direction, 1 at its corners
+float rippleEdge(RippleShape shape, float angle);
 
 constexpr int kGridRows = 8;
 constexpr int kMaxGridSteps = 32;
@@ -35,6 +44,7 @@ struct GridRow {
     int length = 16;       // Rows of different lengths drift against each other
     bool mute = false;
     float chance = 1.0f;
+    int touch = 0;         // See Touch: the whole pillar, one tier, a climb or a chord
     std::array<float, kMaxGridSteps> level{};
 };
 
@@ -43,6 +53,7 @@ struct LabSettings {
     bool playing = false;
     float bpm = 72.0f;
     float swing = 0.0f;       // 0 = straight, 1 = triplet feel
+    float climbBeats = 1.0f;  // Time from floor to ceiling when a touch climbs a pillar
     uint32_t seed = 1;        // Repeats the same chances every time
 
     ReaderMode reader = ReaderMode::Off;
@@ -57,6 +68,10 @@ struct LabSettings {
     float level = 0.6f;
     int rings = 0xF;          // Bit n plays ring n+1
     int carvedPillar = -1;    // Index of the pillar to read, -1 = first
+    bool ownStone = false;    // The carved pillar sounds itself. Otherwise the hall answers.
+    int touch = 0;            // How the playhead plays each pillar it meets
+    bool thereAndBack = false;
+    RippleShape rippleShape = RippleShape::Circle;
 
     bool grid = false;
     std::array<GridRow, kGridRows> rows{};
@@ -77,12 +92,15 @@ struct LoopNote {
     int pillar;
     float velocity;
     int layer;
+    int touch = 0;
 };
 
-// A moulding of the carved pillar, heard through the pillar tuned closest to it
+// A moulding of the carved pillar, heard through the pillar tuned closest to it or
+// through its own tier
 struct CarvedNote {
     float height;
     int pillar;
+    int tier = -1;
 };
 
 // Snapshot for drawing
@@ -108,8 +126,8 @@ struct LabView {
 class MusicLab {
 public:
     static constexpr size_t kMaxLoopNotes = 1024;
-    static constexpr int kMaxStrikes = 256;
-    struct Strike { int pillar; float velocity; float delaySec; };
+    static constexpr int kMaxStrikes = 1024;
+    struct Strike { int pillar; float velocity; float delaySec; int tier; }; // tier -1 = whole pillar
 
     void reset(const TempleModel& hall);
     void configure(const LabSettings& s);
@@ -123,7 +141,8 @@ public:
     int loopCount() const { return loopCount_; }
     uint32_t loopVersion() const { return loopVersion_; }
     // A note played by hand. Returns true if the loop kept it.
-    bool played(int pillar, float velocity);
+    bool played(int pillar, float velocity, int touch = 0);
+    float climbSeconds() const { return s_.climbBeats * 60.0f / s_.bpm; }
     void stop();
 
     // Move time forward and collect the strikes that fall due
@@ -134,7 +153,7 @@ public:
     bool running() const { return running_; }
 
 private:
-    struct Mark { float at; int pillar; float level; };
+    struct Mark { float at; int pillar; float level; int touch; };
     void rebuildMarks(const TempleModel& hall, const std::vector<float>& pitches, const Vec3& listener);
     bool wantsToRun() const;
     void restart();
@@ -150,8 +169,7 @@ private:
     int clicks_ = 0; // bit 0 = click due, bit 1 = accent
     uint32_t rng_ = 1;
 
-    std::array<Mark, kMaxPillars> marks_{};
-    int markCount_ = 0;
+    std::vector<Mark> marks_; // Room for every tier of the hall, reserved in reset()
     Vec3 center_{}, seenListener_{};
     float reach_ = 1.0f, sweepFrom_ = 0.0f;
     std::array<CarvedNote, 24> carved_{};

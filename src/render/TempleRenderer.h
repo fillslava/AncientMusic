@@ -27,6 +27,8 @@ struct CameraState {
     glm::mat4 projMatrix(float aspect) const;
 };
 
+struct Architecture;
+
 class TempleRenderer {
 public:
     TempleRenderer() = default;
@@ -47,9 +49,10 @@ public:
                 float saHz,
                 float timeSec);
 
-    // Ray-pick a pillar index (-1 if none) from screen coordinates
+    // Ray-pick a pillar index (-1 if none) from screen coordinates. `height` receives the
+    // place that was hit, from 0 at the floor to 1 at the top.
     int pickPillar(double mouseX, double mouseY, int winW, int winH,
-                   const TempleModel& temple, const CameraState& camera) const;
+                   const TempleModel& temple, const CameraState& camera, float* height = nullptr) const;
 
     // Intersect mouse ray with temple floor (y = 0) to reposition listener
     bool pickFloorPoint(double mouseX, double mouseY, int winW, int winH,
@@ -85,7 +88,9 @@ private:
     void setLamps(unsigned int program) const;
 
     void destroyMeshes();
-    MeshGpu buildPillarMesh(const PillarSpec& spec, TemplePresetId site);
+    MeshGpu buildPillarMesh(const PillarSpec& spec, TemplePresetId site, int steps);
+    void bakeDaylight(const TempleModel& temple, const Architecture& site);
+    void setDaylight(unsigned int program, const char* image, const char* map, const char* roofed, bool roof) const;
     MeshGpu buildUnitRingLine(int segments);
     MeshGpu buildVerticalRibbonMesh();
 
@@ -111,7 +116,14 @@ private:
     glm::vec4 lamps_[16]{};
     glm::vec3 lampColors_[16]{};
 
-    std::vector<MeshGpu> pillarMeshes_;
+    // Pillars of the same shape and size share one mesh. Large halls draw distant
+    // pillars from a second one with fewer faces.
+    struct PillarLook { MeshGpu fine, coarse; };
+    std::vector<PillarLook> looks_;
+    std::vector<int> lookOf_;
+    unsigned int groundTex_ = 0;
+    glm::vec4 groundMap_{};
+    std::vector<float> skylight_; // Coarse copy of the daylight for the eye to adapt to
     MeshGpu ringLineMesh_{};
     MeshGpu siteMesh_{};
     int cutawayCount_ = 0;
